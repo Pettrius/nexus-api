@@ -1,0 +1,45 @@
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database.tenant import TenantBase
+
+
+class Role(TenantBase):
+    __tablename__ = "roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nome: Mapped[str] = mapped_column(String(50), nullable=False)
+    descricao: Mapped[str | None] = mapped_column(Text)
+
+
+class Pessoa(TenantBase):
+    __tablename__ = "pessoas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nome: Mapped[str] = mapped_column(String(150), nullable=False)
+    cpf_cnpj: Mapped[str | None] = mapped_column(String(18), unique=True)
+    email: Mapped[str | None] = mapped_column(String(100))   # contato (diferente do login)
+    telefone: Mapped[str | None] = mapped_column(String(20))
+
+    is_cliente: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_fornecedor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_funcionario: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id"), index=True)  # só funcionário
+
+    ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    data_cadastro: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Usuario(TenantBase):
+    __tablename__ = "usuarios"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pessoa_id: Mapped[int] = mapped_column(ForeignKey("pessoas.id"), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)  # login
+    senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ultimo_login: Mapped[datetime | None] = mapped_column(DateTime)
+    data_cadastro: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

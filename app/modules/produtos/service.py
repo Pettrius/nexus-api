@@ -1,0 +1,111 @@
+from sqlalchemy import select, or_
+from sqlalchemy.orm import Session
+
+from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
+from app.modules.produtos.schemas import (
+    MovimentacaoCreate,
+    ProdutoCreate, ProdutoUpdate,
+    ProdutoFornecedorCreate,
+)
+
+
+# ── Produto ──────────────────────────────────────────────────────────────────
+
+def list_produtos(db: Session, skip: int = 0, limit: int = 50, fornecedor_id: int | None = None) -> list[Produto]:
+    query = select(Produto)
+    if fornecedor_id is not None:
+        subquery = select(ProdutoFornecedor.produto_id).where(ProdutoFornecedor.fornecedor_id == fornecedor_id)
+        query = query.where(
+            or_(
+                Produto.fornecedor_id == fornecedor_id,
+                Produto.id.in_(subquery)
+            )
+        )
+    return list(db.scalars(query.offset(skip).limit(limit)).all())
+
+
+def list_produtos_por_fornecedor(db: Session, fornecedor_id: int, skip: int = 0, limit: int = 50) -> list[Produto]:
+    return list_produtos(db, skip=skip, limit=limit, fornecedor_id=fornecedor_id)
+
+
+
+def get_produto(db: Session, produto_id: int) -> Produto | None:
+    return db.get(Produto, produto_id)
+
+
+def create_produto(db: Session, data: ProdutoCreate) -> Produto:
+    produto = Produto(**data.model_dump())
+    db.add(produto)
+    db.commit()
+    db.refresh(produto)
+    return produto
+
+
+def update_produto(db: Session, produto: Produto, data: ProdutoUpdate) -> Produto:
+    for campo, valor in data.model_dump(exclude_unset=True).items():
+        setattr(produto, campo, valor)
+    db.commit()
+    db.refresh(produto)
+    return produto
+
+
+def delete_produto(db: Session, produto: Produto) -> None:
+    db.delete(produto)
+    db.commit()
+
+
+# ── ProdutoFornecedor ────────────────────────────────────────────────────────
+
+def list_fornecedores_produto(db: Session, produto_id: int) -> list[ProdutoFornecedor]:
+    return list(db.scalars(
+        select(ProdutoFornecedor).where(ProdutoFornecedor.produto_id == produto_id)
+    ).all())
+
+
+def create_produto_fornecedor(db: Session, data: ProdutoFornecedorCreate) -> ProdutoFornecedor:
+    pf = ProdutoFornecedor(**data.model_dump())
+    db.add(pf)
+    db.commit()
+    db.refresh(pf)
+    return pf
+
+
+def delete_produto_fornecedor(db: Session, pf_id: int) -> bool:
+    pf = db.get(ProdutoFornecedor, pf_id)
+    if pf is None:
+        return False
+    db.delete(pf)
+    db.commit()
+    return True
+
+
+# ── MovimentacaoEstoque ──────────────────────────────────────────────────────
+
+def list_movimentacoes(db: Session, produto_id: int, skip: int = 0, limit: int = 50) -> list[MovimentacaoEstoque]:
+    return list(db.scalars(
+        select(MovimentacaoEstoque)
+        .where(MovimentacaoEstoque.produto_id == produto_id)
+        .order_by(MovimentacaoEstoque.data_movimentacao.desc())
+        .offset(skip).limit(limit)
+    ).all())
+
+
+def create_movimentacao(db: Session, data: MovimentacaoCreate, usuario_id: int | None = None) -> MovimentacaoEstoque:
+    """Registra movimentacao e atualiza saldo do produto."""
+    mov = MovimentacaoEstoque(
+        **data.model_dump(),
+        usuario_id=usuario_id,
+    )
+    db.add(mov)
+
+    # Atualizar saldo do produto
+    produto = db.get(Produto, data.produto_id)
+    if produto is not None:
+        if data.tipo_movimentacao == "entrada":
+            produto.saldo_atual += data.quantidade
+        elif data.tipo_movimentacao == "saida":
+            produto.saldo_atual -= data.quantidade
+
+    db.commit()
+    db.refresh(mov)
+    return mov
