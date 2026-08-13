@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, DataError, SQLAlchemyError
 
+from app.catalog.router import router as tenants_router
 from app.modules.auth.router import router as auth_router
 from app.modules.empresa.router import router as empresa_router
 from app.modules.pessoas.router import router as pessoas_router
@@ -74,6 +75,7 @@ async def db_generic_exception_handler(request: Request, exc: SQLAlchemyError):
 
 # ── Routers ──────────────────────────────────────────────────────────────────
 app.include_router(auth_router)
+app.include_router(tenants_router)
 app.include_router(empresa_router)
 app.include_router(pessoas_router)
 app.include_router(produtos_router)
