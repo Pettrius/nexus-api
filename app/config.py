@@ -24,9 +24,13 @@ class Settings(BaseSettings):
     # Descriptografia de credencial dedicada de tenant (opcional)
     FERNET_KEY: str | None = None
 
-    # Integração com Ollama IA
+    # Integração com Ollama IA (Local)
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "gemma4:e4b"
+
+    # Integração com Google Gemini (Nuvem)
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-flash-latest"
 
 
 settings = Settings()

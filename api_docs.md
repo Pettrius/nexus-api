@@ -299,19 +299,24 @@ Emite uma nova venda com múltiplos itens e pagamentos (atualiza o estoque e ger
 ## 🤖 8. Módulo: Inteligência Artificial Local (Ollama) (`/ai`)
 
 ### 🔹 `POST /ai/chat`
-Conversa com o assistente virtual do sistema para dúvidas comerciais/operacionais.
+Conversa com o assistente virtual do sistema para dúvidas comerciais/operacionais e **consultas diretas aos dados reais da empresa (clientes, produtos, estoque, vendas e financeiro)** com suporte a histórico multi-turn.
 
+* **Headers:** `Authorization: Bearer <access_token>`
 * **Request Body:**
   ```json
   {
-    "prompt": "Como posso melhorar a margem de lucro das minhas vendas este mês?",
-    "contexto_adicional": "Empresa de eletrônicos em São Paulo"
+    "prompt": "Quantos produtos temos com estoque abaixo do mínimo e quais são eles?",
+    "contexto_adicional": "Opcional: contexto da tela atual ou notas extras",
+    "historico": [
+      { "role": "user", "content": "Olá, quem é você?" },
+      { "role": "assistant", "content": "Sou o assistente oficial do Nexus Gestão Comercial!" }
+    ]
   }
   ```
 * **Response (200 OK):**
   ```json
   {
-    "resposta": "Para melhorar sua margem de lucro em eletrônicos, considere...",
+    "resposta": "Atualmente temos 2 produtos com estoque crítico: Monitor LG (saldo 2 un, mínimo 5) e Teclado Mecânico...",
     "modelo": "gemma4:e4b",
     "status": "sucesso"
   }

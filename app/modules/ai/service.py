@@ -1,59 +1,208 @@
 from datetime import datetime
 from decimal import Decimal
-import httpx
-from fastapi import HTTPException, status
+import json
+from typing import Iterator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.modules.ai import config_service, conversations_service
+from app.modules.ai.context_builder import (
+    build_assistant_system_prompt,
+    extract_tenant_business_context,
+)
+from app.modules.ai.providers import get_llm_provider
 from app.modules.financeiros.models import FinanceiroTitulo
 from app.modules.produtos.models import Produto
 from app.modules.vendas.models import Venda, ItemVenda
 
 
-def _call_ollama_chat(messages: list[dict]) -> str:
-    """Realiza uma chamada síncrona/assíncrona à API de chat do Ollama local."""
-    url = f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat"
-    payload = {
-        "model": settings.OLLAMA_MODEL,
-        "messages": messages,
-        "stream": False,
-        "keep_alive": "60m",
-    }
-    try:
-        with httpx.Client(timeout=60.0) as client:
-            response = client.post(url, json=payload)
-            response.raise_for_status()
-            data = response.json()
-            return data.get("message", {}).get("content", "").strip()
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Erro ao comunicar com a IA local (Ollama em {settings.OLLAMA_BASE_URL}): {str(exc)}",
-        )
+def _montar_mensagens_chat(
+    db: Session,
+    prompt: str,
+    contexto_adicional: str | None = None,
+    historico: list[dict] | None = None,
+) -> list[dict]:
+    """Compõe a sequência de mensagens completa (system prompt com dados em tempo real + histórico + prompt atual)."""
+    contexto_banco = extract_tenant_business_context(db, prompt)
+    system_prompt = build_assistant_system_prompt(contexto_banco)
 
+    messages = [{"role": "system", "content": system_prompt}]
 
-def chat_com_assistente(prompt: str, contexto_adicional: str | None = None) -> str:
-    """Responde dúvidas gerais e auxilia nas operações de gestão comercial."""
-    system_prompt = (
-        "Você é o assistente inteligente oficial da plataforma NEXUS Gestão Comercial. "
-        "Sua missão é ajudar gerentes, vendedores e administradores a gerenciar vendas, "
-        "estoque, clientes e finanças com respostas claras, profissionais e diretas."
-    )
+    if historico:
+        for msg in historico:
+            if isinstance(msg, dict) and "role" in msg and "content" in msg:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+
     user_content = prompt
     if contexto_adicional:
-        user_content = f"Contexto do sistema:\n{contexto_adicional}\n\nPergunta do usuário:\n{prompt}"
+        user_content = f"Contexto adicional da tela/aplicação:\n{contexto_adicional}\n\nPergunta do usuário:\n{prompt}"
 
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_content},
-    ]
-    return _call_ollama_chat(messages)
+    messages.append({"role": "user", "content": user_content})
+    return messages
 
 
-def gerar_insights_vendas(db: Session) -> dict:
-    """Coleta métricas comerciais do tenant no banco de dados e gera relatório de insights via Ollama."""
-    # Métricas de vendas
+def chat_com_assistente(
+    db: Session,
+    prompt: str,
+    contexto_adicional: str | None = None,
+    historico: list[dict] | None = None,
+    provedor: str | None = None,
+    modelo: str | None = None,
+) -> tuple[str, str, str]:
+    """Responde consultas sobre dados reais de gestão comercial do tenant via LLM Provider."""
+    messages = _montar_mensagens_chat(
+        db=db,
+        prompt=prompt,
+        contexto_adicional=contexto_adicional,
+        historico=historico,
+    )
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+    resposta = llm.generate(messages)
+    return resposta, llm.provider_id, llm.model_name
+
+
+def processar_chat(
+    db: Session,
+    usuario_id: int,
+    prompt: str,
+    conversa_id: int | None = None,
+    contexto_adicional: str | None = None,
+    historico_manual: list[dict] | None = None,
+    provedor: str | None = None,
+    modelo: str | None = None,
+) -> dict:
+    """Orquestra a conversa no chat: recupera histórico, persiste pergunta, chama o LLM e persiste a resposta."""
+    if conversa_id is not None:
+        conversa = conversations_service.get_conversation_or_404(db, conversa_id, usuario_id)
+        historico_para_ia = conversations_service.get_recent_history(db, conversa.id, limit=10)
+    else:
+        titulo = conversations_service.generate_conversation_title(prompt)
+        conversa = conversations_service.create_conversation(db, usuario_id, titulo)
+        historico_para_ia = historico_manual or []
+
+    # 1. Salva a mensagem do usuário
+    msg_user = conversations_service.save_message(
+        db=db,
+        conversa_id=conversa.id,
+        role="user",
+        content=prompt,
+    )
+
+    # 2. Executa a inferência no provedor selecionado
+    resposta_ia, prov_usado, mod_usado = chat_com_assistente(
+        db=db,
+        prompt=prompt,
+        contexto_adicional=contexto_adicional,
+        historico=historico_para_ia,
+        provedor=provedor,
+        modelo=modelo,
+    )
+
+    # 3. Salva a resposta do assistente
+    msg_assistant = conversations_service.save_message(
+        db=db,
+        conversa_id=conversa.id,
+        role="assistant",
+        content=resposta_ia,
+        model=f"{prov_usado}:{mod_usado}",
+    )
+    conversations_service.touch_conversation(db, conversa.id)
+
+    return {
+        "resposta": resposta_ia,
+        "modelo": mod_usado,
+        "provedor": prov_usado,
+        "status": "sucesso",
+        "conversa_id": conversa.id,
+        "titulo": conversa.titulo,
+        "mensagem_usuario_id": msg_user.id,
+        "mensagem_assistente_id": msg_assistant.id,
+    }
+
+
+def processar_chat_stream(
+    db: Session,
+    usuario_id: int,
+    prompt: str,
+    conversa_id: int | None = None,
+    contexto_adicional: str | None = None,
+    historico_manual: list[dict] | None = None,
+    provedor: str | None = None,
+    modelo: str | None = None,
+) -> Iterator[str]:
+    """
+    Gera chunks de resposta em tempo real via Server-Sent Events (SSE).
+    Ao concluir o streaming, persiste a mensagem completa e atualiza o histórico no banco de dados.
+    """
+    if conversa_id is not None:
+        conversa = conversations_service.get_conversation_or_404(db, conversa_id, usuario_id)
+        historico_para_ia = conversations_service.get_recent_history(db, conversa.id, limit=10)
+    else:
+        titulo = conversations_service.generate_conversation_title(prompt)
+        conversa = conversations_service.create_conversation(db, usuario_id, titulo)
+        historico_para_ia = historico_manual or []
+
+    # 1. Salva mensagem do usuário
+    msg_user = conversations_service.save_message(
+        db=db,
+        conversa_id=conversa.id,
+        role="user",
+        content=prompt,
+    )
+
+    # 2. Prepara mensagens e provider
+    messages = _montar_mensagens_chat(
+        db=db,
+        prompt=prompt,
+        contexto_adicional=contexto_adicional,
+        historico=historico_para_ia,
+    )
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+
+    # 3. Notifica início com metadados
+    init_event = {
+        "type": "init",
+        "conversa_id": conversa.id,
+        "titulo": conversa.titulo,
+        "provedor": llm.provider_id,
+        "modelo": llm.model_name,
+        "mensagem_usuario_id": msg_user.id,
+    }
+    yield f"data: {json.dumps(init_event, ensure_ascii=False)}\n\n"
+
+    # 4. Transmite chunks
+    chunks_acumulados = []
+    for chunk in llm.stream(messages):
+        chunks_acumulados.append(chunk)
+        chunk_event = {
+            "type": "chunk",
+            "delta": chunk,
+        }
+        yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+
+    resposta_completa = "".join(chunks_acumulados).strip()
+
+    # 5. Salva resposta completa no banco ao terminar
+    msg_assistant = conversations_service.save_message(
+        db=db,
+        conversa_id=conversa.id,
+        role="assistant",
+        content=resposta_completa,
+        model=f"{llm.provider_id}:{llm.model_name}",
+    )
+    conversations_service.touch_conversation(db, conversa.id)
+
+    # 6. Evento finalizador de conclusão
+    done_event = {
+        "type": "done",
+        "conversa_id": conversa.id,
+        "mensagem_assistente_id": msg_assistant.id,
+    }
+    yield f"data: {json.dumps(done_event, ensure_ascii=False)}\n\n"
+
+
+def gerar_insights_vendas(db: Session, provedor: str | None = None, modelo: str | None = None) -> dict:
+    """Coleta métricas comerciais do tenant no banco de dados e gera relatório executivo estruturado."""
     total_vendas = db.scalar(select(func.count(Venda.id))) or 0
     faturamento_bruto = db.scalar(select(func.sum(Venda.valor_sem_desconto))) or Decimal("0")
     faturamento_liquido = db.scalar(select(func.sum(Venda.valor_liquido))) or Decimal("0")
@@ -62,7 +211,6 @@ def gerar_insights_vendas(db: Session) -> dict:
     vendas_concluidas = db.scalar(select(func.count(Venda.id)).where(Venda.status == "concluida")) or 0
     vendas_canceladas = db.scalar(select(func.count(Venda.id)).where(Venda.status == "cancelada")) or 0
 
-    # Financeiro
     receitas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
             FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pendente"
@@ -74,7 +222,6 @@ def gerar_insights_vendas(db: Session) -> dict:
         )
     ) or Decimal("0")
 
-    # Produtos mais vendidos (top 5 por quantidade)
     top_produtos_rows = db.execute(
         select(Produto.nome, func.sum(ItemVenda.quantidade).label("qtd_total"))
         .join(ItemVenda, ItemVenda.produto_id == Produto.id)
@@ -106,13 +253,13 @@ def gerar_insights_vendas(db: Session) -> dict:
         "Inicie a resposta diretamente pela seção '## RESUMO EXECUTIVO' sem cabeçalhos genéricos como 'De:' ou 'Para:'."
     )
 
-    resposta_ia = _call_ollama_chat([
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+    resposta_ia = llm.generate([
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt_contexto},
     ])
 
     resumo = resposta_ia
-    # Extrai o conteúdo do Resumo Executivo para a propriedade resumo_executivo
     if "##" in resposta_ia:
         partes = resposta_ia.split("##")
         for p in partes:
@@ -124,12 +271,13 @@ def gerar_insights_vendas(db: Session) -> dict:
     return {
         "resumo_executivo": resumo,
         "analise_detalhada": resposta_ia,
-        "modelo": settings.OLLAMA_MODEL,
+        "modelo": llm.model_name,
+        "provedor": llm.provider_id,
         "data_geracao": datetime.now().isoformat(),
     }
 
 
-def gerar_sugestoes_estoque(db: Session) -> dict:
+def gerar_sugestoes_estoque(db: Session, provedor: str | None = None, modelo: str | None = None) -> dict:
     """Identifica itens em situação crítica no estoque e solicita parecer da IA."""
     produtos = list(db.scalars(select(Produto).where(Produto.ativo.is_(True))).all())
 
@@ -152,6 +300,8 @@ def gerar_sugestoes_estoque(db: Session) -> dict:
                 "sugestao_ia": "Aguardando análise...",
             })
 
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+
     if not lista_para_prompt:
         parecer_geral = "Todos os produtos estão com níveis de estoque adequados acima do estoque mínimo."
     else:
@@ -162,7 +312,7 @@ def gerar_sugestoes_estoque(db: Session) -> dict:
             "forneça um parecer geral sobre prioridades de compra e reposição para a empresa."
         )
         system_prompt = "Você é um especialista em logística e gestão de estoque. Responda de forma concisa e direta."
-        parecer_geral = _call_ollama_chat([
+        parecer_geral = llm.generate([
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ])
@@ -177,5 +327,6 @@ def gerar_sugestoes_estoque(db: Session) -> dict:
         "itens_analisados": len(produtos),
         "itens_criticos": itens_criticos,
         "parecer_geral_ia": parecer_geral,
-        "modelo": settings.OLLAMA_MODEL,
+        "modelo": llm.model_name,
+        "provedor": llm.provider_id,
     }
