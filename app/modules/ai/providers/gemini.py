@@ -1,22 +1,28 @@
+"""Provedor para a API oficial do Google Gemini com suporte a Function Calling."""
 import json
-from typing import Iterator
+import logging
+from typing import Any, Iterator
 import httpx
 from fastapi import HTTPException, status
 
-from app.modules.ai.providers.base import BaseLLMProvider
+from app.modules.ai.providers.base import BaseLLMProvider, ProviderTurnResult, ToolCall
+
+logger = logging.getLogger(__name__)
+
+FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
 
 
 class GeminiProvider(BaseLLMProvider):
     """Provedor para a API oficial do Google Gemini."""
 
-    def __init__(self, api_key: str, model_name: str = "gemini-flash-latest", temperature: float = 0.2):
+    def __init__(self, api_key: str, model_name: str = "gemini-3.5-flash", temperature: float = 0.2):
         if not api_key or len(api_key.strip()) < 5:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Chave de API do Google Gemini não configurada ou inválida.",
             )
         self._api_key = api_key.strip()
-        cleaned_model = model_name.replace("models/", "") if model_name else "gemini-flash-latest"
+        cleaned_model = model_name.replace("models/", "") if model_name else "gemini-3.5-flash"
         self._model_name = cleaned_model
         self._temperature = temperature
 
@@ -28,99 +34,192 @@ class GeminiProvider(BaseLLMProvider):
     def model_name(self) -> str:
         return self._model_name
 
-    def _prepare_payload(self, messages: list[dict]) -> tuple[dict, str]:
-        """Converte mensagens genéricas para o formato esperado pelo Google Gemini."""
+    def _prepare_contents_and_system(self, messages: list[dict]) -> tuple[list[dict], str | None]:
+        """Converte o formato genérico de mensagens para o schema do Gemini (v1beta)."""
         system_instruction_text = None
         contents = []
 
         for msg in messages:
             role = msg.get("role", "user")
             content = msg.get("content", "")
+
             if role == "system":
                 system_instruction_text = content
-            else:
-                gemini_role = "model" if role == "assistant" else "user"
+            elif role in ("assistant", "model"):
+                tool_calls = msg.get("tool_calls")
+                if tool_calls:
+                    parts = []
+                    for tc in tool_calls:
+                        fn_name = tc.get("name") or tc.get("function", {}).get("name")
+                        fn_args = tc.get("arguments") or tc.get("function", {}).get("arguments") or {}
+                        if isinstance(fn_args, str):
+                            try:
+                                fn_args = json.loads(fn_args)
+                            except Exception:
+                                fn_args = {}
+                        fc_dict: dict[str, Any] = {
+                            "name": fn_name,
+                            "args": fn_args,
+                        }
+                        if tc.get("id"):
+                            fc_dict["id"] = tc["id"]
+
+                        part_dict: dict[str, Any] = {"functionCall": fc_dict}
+                        thought_sig = tc.get("thought_signature") or tc.get("thoughtSignature")
+                        if thought_sig:
+                            part_dict["thoughtSignature"] = thought_sig
+                        parts.append(part_dict)
+                    contents.append({"role": "model", "parts": parts})
+                else:
+                    contents.append({
+                        "role": "model",
+                        "parts": [{"text": str(content or "")}],
+                    })
+            elif role in ("tool", "function"):
+                fn_name = msg.get("name") or "tool_result"
+                tool_response = content if isinstance(content, dict) else {"resultado": content}
+                # No Gemini v1beta, respostas de ferramentas utilizam role: 'user' com part functionResponse
                 contents.append({
-                    "role": gemini_role,
-                    "parts": [{"text": content}],
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": fn_name,
+                            "response": tool_response,
+                        }
+                    }],
+                })
+            else:  # role == "user"
+                contents.append({
+                    "role": "user",
+                    "parts": [{"text": str(content)}],
                 })
 
         if not contents:
             contents = [{"role": "user", "parts": [{"text": "Olá"}]}]
 
-        payload = {
-            "contents": contents,
-            "generationConfig": {
-                "temperature": self._temperature,
-            },
-        }
-        if system_instruction_text:
-            payload["system_instruction"] = {
-                "parts": [{"text": system_instruction_text}]
-            }
+        return contents, system_instruction_text
 
-        return payload, self._model_name
+    def _execute_api_call(self, payload: dict, models_to_try: list[str]) -> tuple[dict, str]:
+        """Executa a chamada HTTP à API com fallback automático de modelos em caso de sobrecarga."""
+        last_error = ""
+        for model in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self._api_key}"
+            try:
+                with httpx.Client(timeout=60.0) as client:
+                    response = client.post(url, json=payload)
+                    if response.status_code == 200:
+                        return response.json(), model
 
-    def generate(self, messages: list[dict]) -> str:
-        payload, model = self._prepare_payload(messages)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self._api_key}"
-
-        try:
-            with httpx.Client(timeout=60.0) as client:
-                response = client.post(url, json=payload)
-                if response.status_code != 200:
                     error_msg = response.text
                     try:
                         error_json = response.json()
                         error_msg = error_json.get("error", {}).get("message", response.text)
                     except Exception:
                         pass
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=f"Erro na API do Google Gemini ({model}): {error_msg}",
-                    )
-                data = response.json()
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    return "Não foi possível obter resposta da IA."
-                parts = candidates[0].get("content", {}).get("parts", [])
-                if not parts:
-                    return ""
-                return parts[0].get("text", "").strip()
-        except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Erro de comunicação com o Google Gemini: {str(exc)}",
-            )
+                    last_error = f"{model} ({response.status_code}): {error_msg}"
+                    logger.warning(f"Falha na API Gemini com modelo {model}: {error_msg}. Tentando fallback...")
+            except httpx.HTTPError as exc:
+                last_error = f"{model} (Timeout/Conexão): {str(exc)}"
+                logger.warning(f"Timeout ao chamar {model}: {exc}. Tentando fallback...")
+
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Erro na API do Google Gemini: {last_error}",
+        )
+
+    def generate_turn(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+    ) -> ProviderTurnResult:
+        contents, system_instruction = self._prepare_contents_and_system(messages)
+
+        payload: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {
+                "temperature": self._temperature,
+            },
+        }
+        if system_instruction:
+            payload["system_instruction"] = {
+                "parts": [{"text": system_instruction}]
+            }
+        if tools:
+            payload["tools"] = tools
+
+        models_to_try = [self._model_name] + [m for m in FALLBACK_MODELS if m != self._model_name]
+        data, model_usado = self._execute_api_call(payload=payload, models_to_try=models_to_try)
+
+        candidates = data.get("candidates", [])
+        if not candidates:
+            return ProviderTurnResult(content="Não foi possível obter resposta da IA.")
+
+        parts = candidates[0].get("content", {}).get("parts", [])
+        tool_calls: list[ToolCall] = []
+        text_chunks: list[str] = []
+
+        for part in parts:
+            if "functionCall" in part:
+                fc = part["functionCall"]
+                fn_name = fc.get("name")
+                fn_args = fc.get("args", {})
+                thought_sig = part.get("thoughtSignature") or part.get("thought_signature")
+                tool_calls.append(ToolCall(name=fn_name, arguments=fn_args, id=fc.get("id"), thought_signature=thought_sig))
+            elif "text" in part:
+                text_chunks.append(part["text"])
+
+        final_text = "".join(text_chunks).strip() if text_chunks else None
+        return ProviderTurnResult(
+            content=final_text,
+            tool_calls=tool_calls,
+            raw_response=data,
+        )
+
+    def generate(self, messages: list[dict]) -> str:
+        res = self.generate_turn(messages=messages, tools=None)
+        return res.content or ""
 
     def stream(self, messages: list[dict]) -> Iterator[str]:
-        payload, model = self._prepare_payload(messages)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={self._api_key}"
+        contents, system_instruction = self._prepare_contents_and_system(messages)
+        models_to_try = [self._model_name] + [m for m in FALLBACK_MODELS if m != self._model_name]
 
-        try:
-            with httpx.Client(timeout=90.0) as client:
-                with client.stream("POST", url, json=payload) as response:
-                    if response.status_code != 200:
-                        yield f"[Erro do Gemini ({response.status_code})]"
-                        return
+        payload: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {
+                "temperature": self._temperature,
+            },
+        }
+        if system_instruction:
+            payload["system_instruction"] = {
+                "parts": [{"text": system_instruction}]
+            }
 
-                    for line in response.iter_lines():
-                        line = line.strip()
-                        if not line or not line.startswith("data:"):
-                            continue
-                        json_str = line[5:].strip()
-                        if not json_str:
-                            continue
-                        try:
-                            chunk_data = json.loads(json_str)
-                            candidates = chunk_data.get("candidates", [])
-                            if candidates:
-                                parts = candidates[0].get("content", {}).get("parts", [])
-                                for part in parts:
-                                    text = part.get("text", "")
-                                    if text:
-                                        yield text
-                        except Exception:
-                            continue
-        except Exception as exc:
-            yield f"\n[Erro de conexão durante streaming: {str(exc)}]"
+        for model in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={self._api_key}"
+            try:
+                with httpx.Client(timeout=90.0) as client:
+                    with client.stream("POST", url, json=payload) as response:
+                        if response.status_code == 200:
+                            for line in response.iter_lines():
+                                line = line.strip()
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                json_str = line[5:].strip()
+                                if not json_str:
+                                    continue
+                                try:
+                                    chunk_data = json.loads(json_str)
+                                    candidates = chunk_data.get("candidates", [])
+                                    if candidates:
+                                        parts = candidates[0].get("content", {}).get("parts", [])
+                                        for part in parts:
+                                            text = part.get("text", "")
+                                            if text:
+                                                yield text
+                                except Exception:
+                                    continue
+                            return  # Sucesso no streaming
+            except Exception as exc:
+                logger.warning(f"Erro em streaming com {model}: {exc}. Tentando próximo modelo...")
+
+        yield "\n[Não foi possível completar o streaming no Google Gemini.]"

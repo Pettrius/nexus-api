@@ -99,7 +99,7 @@ Para fazer login e gerar o token de acesso (`POST /auth/login`):
 ### Opção A: Insomnia (Recomendado)
 1. Abra o **Insomnia**.
 2. Clique em **Create ➔ Import From File**.
-3. Escolha o arquivo **`insomnia_gestao_comercial.json`** presente na raiz do projeto.
+3. Escolha o arquivo **`docs/insomnia_gestao_comercial.json`**.
 4. Execute primeiro o `POST /auth/login`, copie a chave `access_token` e insira na aba **Auth ➔ Bearer Token** das demais requisições.
 
 ### Opção B: Swagger UI (Navegador)
@@ -109,38 +109,40 @@ Acesse a documentação interativa pelo navegador:
 
 ---
 
-## 🤖 Inteligência Artificial (Ollama Local)
+## 🤖 Inteligência Artificial (Agente com Skills & Tool Calling)
 
-A API possui um módulo de IA para gerar relatórios preditivos de estoque, análises financeiras e responder dúvidas de negócios.
+A API possui um agente de IA especializado que combina **Google Gemini (Nuvem)** e **Ollama com IBM Granite 3.2 (Local)** com **Tool Calling nativo** e base de conhecimento estruturada:
 
-1. Baixe e instale o Ollama em [ollama.com](https://ollama.com).
-2. Abra o terminal e baixe o modelo recomendado (`gemma4:e4b`):
+1. **Ollama Local (Recomendado: `granite3.2` ou `granite3.2:8b`):**
    ```bash
-   ollama pull gemma4:e4b
+   ollama pull granite3.2
    ```
-3. Garanta que o Ollama esteja rodando em segundo plano. As rotas `/ai/chat`, `/ai/insights-vendas` e `/ai/sugestoes-estoque` responderão automaticamente!
+2. **Google Gemini (BYOK ou Servidor):**
+   Configure `GEMINI_API_KEY` no seu `.env` ou configure por empresa na rota `PUT /ai/configuracao`.
 
 ---
 
 ## 📂 Estrutura do Projeto
 
 ```text
-gestao-comercial-api/
+nexus-api/
+├── docs/                # Documentações e Coleções de Teste
+│   ├── api_docs.md      # Documentação técnica completa da API
+│   ├── manual_do_sistema.md # Manual de regras funcionais e de negócio
+│   └── insomnia_gestao_comercial.json # Coleção do Insomnia pronta para teste
 ├── app/
 │   ├── catalog/         # Gerenciamento de Tenants no Banco de Catálogo
-│   ├── core/            # Segurança (JWT, Bcrypt) e Dependências (Deps)
+│   ├── core/            # Segurança (JWT, Bcrypt, Criptografia) e Dependências
 │   ├── database/        # Conexões dinâmicas de banco e Provisionamento
 │   ├── modules/         # Módulos de domínio de negócio
-│   │   ├── ai/          # Módulo de Inteligência Artificial (Ollama)
+│   │   ├── ai/          # Módulo de Inteligência Artificial (Skills & Knowledge Base)
 │   │   ├── auth/        # Autenticação e Emissão de Tokens
 │   │   ├── empresa/     # Cadastro da Empresa / Tenant
 │   │   ├── financeiros/ # Contas a Pagar/Receber e Formas de Pagamento
 │   │   ├── pessoas/     # Clientes, Fornecedores e Colaboradores
-│   │   ├── produtos/    # Produtos, Categorias e Movimentações de Estoque
+│   │   ├── produtos/    # Produtos, Fornecedores e Movimentações de Estoque
 │   │   └── vendas/      # Emissão e Gestão de Ordens de Venda
 │   └── main.py          # Ponto de entrada da aplicação FastAPI
-├── api_docs.md          # Documentação técnica completa da API para o Frontend
-├── insomnia_gestao_comercial.json # Coleção do Insomnia pronta para teste
 ├── requirements.txt     # Dependências Python do projeto
 └── README.md            # Este arquivo de instruções
 ```

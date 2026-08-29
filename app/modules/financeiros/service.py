@@ -1,4 +1,5 @@
-from sqlalchemy import select
+from datetime import date
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
@@ -73,12 +74,50 @@ def delete_categoria(db: Session, cat: CategoriaFinanceira) -> None:
 
 # ── FinanceiroTitulo ─────────────────────────────────────────────────────────
 
-def list_titulos(db: Session, skip: int = 0, limit: int = 50) -> list[FinanceiroTitulo]:
-    return list(db.scalars(
-        select(FinanceiroTitulo)
-        .order_by(FinanceiroTitulo.data_vencimento)
-        .offset(skip).limit(limit)
-    ).all())
+def list_titulos(
+    db: Session,
+    tipo: str | None = None,
+    status: str | None = None,
+    pessoa_id: int | None = None,
+    categoria_id: int | None = None,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
+    busca: str | None = None,
+    ordem: str = "vencimento_desc",
+    skip: int = 0,
+    limit: int = 200,
+) -> list[FinanceiroTitulo]:
+    query = select(FinanceiroTitulo)
+
+    if tipo and tipo != "todos":
+        query = query.where(FinanceiroTitulo.tipo == tipo)
+    if status and status != "todos":
+        query = query.where(FinanceiroTitulo.status == status)
+    if pessoa_id:
+        query = query.where(FinanceiroTitulo.pessoa_id == pessoa_id)
+    if categoria_id:
+        query = query.where(FinanceiroTitulo.categoria_id == categoria_id)
+    if data_inicio:
+        query = query.where(FinanceiroTitulo.data_vencimento >= data_inicio)
+    if data_fim:
+        query = query.where(FinanceiroTitulo.data_vencimento <= data_fim)
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        query = query.where(
+            or_(
+                FinanceiroTitulo.descricao.ilike(termo),
+                FinanceiroTitulo.observacoes.ilike(termo),
+            )
+        )
+
+    if ordem == "vencimento_asc":
+        query = query.order_by(FinanceiroTitulo.data_vencimento.asc())
+    elif ordem == "id_desc":
+        query = query.order_by(FinanceiroTitulo.id.desc())
+    else:  # default: vencimento_desc
+        query = query.order_by(FinanceiroTitulo.data_vencimento.desc())
+
+    return list(db.scalars(query.offset(skip).limit(limit)).all())
 
 
 def get_titulo(db: Session, titulo_id: int) -> FinanceiroTitulo | None:

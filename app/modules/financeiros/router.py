@@ -1,3 +1,4 @@
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -128,12 +129,32 @@ def delete_categoria(
 
 @router.get("/titulos", response_model=list[TituloRead])
 def list_titulos(
+    tipo: str | None = Query(None, description="Filtrar por 'receita', 'despesa' ou 'todos'"),
+    status: str | None = Query(None, description="Filtrar por 'pendente', 'pago', 'atrasado', 'cancelado' ou 'todos'"),
+    pessoa_id: int | None = Query(None, description="Filtrar por pessoa/cliente/fornecedor específico"),
+    categoria_id: int | None = Query(None, description="Filtrar por categoria financeira"),
+    data_inicio: date | None = Query(None, description="Data de vencimento inicial (YYYY-MM-DD)"),
+    data_fim: date | None = Query(None, description="Data de vencimento final (YYYY-MM-DD)"),
+    busca: str | None = Query(None, description="Busca textual por descrição ou observações"),
+    ordem: str = Query("vencimento_desc", description="Ordenação: 'vencimento_desc', 'vencimento_asc', 'id_desc'"),
     skip: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(get_current_user),
 ):
-    return service.list_titulos(db, skip, limit)
+    return service.list_titulos(
+        db=db,
+        tipo=tipo,
+        status=status,
+        pessoa_id=pessoa_id,
+        categoria_id=categoria_id,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        busca=busca,
+        ordem=ordem,
+        skip=skip,
+        limit=limit,
+    )
 
 
 @router.get("/titulos/{titulo_id}", response_model=TituloRead)

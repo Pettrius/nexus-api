@@ -94,7 +94,7 @@ class AIChatRequest(BaseModel):
     contexto_adicional: str | None = Field(None, description="Contexto adicional opcional enviado pelo cliente/frontend")
     historico: list[ChatMessage] | None = Field(None, description="Histórico manual opcional (caso não utilize persistência por conversa_id)")
     provedor: Literal["gemini", "ollama"] | None = Field(None, description="Provedor de IA ('gemini' ou 'ollama'). Se nulo, utiliza o padrão do sistema.")
-    modelo: str | None = Field(None, description="Modelo específico opcional (ex: 'gemini-flash-latest', 'gemma4:e4b')")
+    modelo: str | None = Field(None, description="Modelo específico opcional (ex: 'gemini-flash-latest', 'granite3.2')")
 
 
 class AIChatResponse(BaseModel):

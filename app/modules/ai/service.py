@@ -1,30 +1,35 @@
+"""Serviço de Orquestração do Agente de IA com Loop ReAct e Execução de Skills."""
 from datetime import datetime
 from decimal import Decimal
 import json
+import logging
 from typing import Iterator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.modules.ai import config_service, conversations_service
+from app.modules.ai import conversations_service
 from app.modules.ai.context_builder import (
     build_assistant_system_prompt,
-    extract_tenant_business_context,
+    extract_quick_tenant_summary,
 )
 from app.modules.ai.providers import get_llm_provider
+from app.modules.ai.skills.registry import skill_registry
 from app.modules.financeiros.models import FinanceiroTitulo
 from app.modules.produtos.models import Produto
 from app.modules.vendas.models import Venda, ItemVenda
 
+logger = logging.getLogger(__name__)
 
-def _montar_mensagens_chat(
+
+def _montar_mensagens_iniciais(
     db: Session,
     prompt: str,
     contexto_adicional: str | None = None,
     historico: list[dict] | None = None,
 ) -> list[dict]:
-    """Compõe a sequência de mensagens completa (system prompt com dados em tempo real + histórico + prompt atual)."""
-    contexto_banco = extract_tenant_business_context(db, prompt)
-    system_prompt = build_assistant_system_prompt(contexto_banco)
+    """Compõe a sequência inicial de mensagens (System Prompt + Histórico + Pergunta Atual)."""
+    tenant_snapshot = extract_quick_tenant_summary(db)
+    system_prompt = build_assistant_system_prompt(tenant_snapshot)
 
     messages = [{"role": "system", "content": system_prompt}]
 
@@ -48,17 +53,65 @@ def chat_com_assistente(
     historico: list[dict] | None = None,
     provedor: str | None = None,
     modelo: str | None = None,
+    max_steps: int = 5,
 ) -> tuple[str, str, str]:
-    """Responde consultas sobre dados reais de gestão comercial do tenant via LLM Provider."""
-    messages = _montar_mensagens_chat(
+    """
+    Executa o loop ReAct do Agente:
+    1. Envia o histórico com as ferramentas disponíveis.
+    2. Se o modelo solicitar chamadas de ferramentas, executa no banco de dados e itera.
+    3. Retorna a resposta final quando o modelo concluir.
+    """
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+    messages = _montar_mensagens_iniciais(
         db=db,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
         historico=historico,
     )
-    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
-    resposta = llm.generate(messages)
-    return resposta, llm.provider_id, llm.model_name
+
+    tools = (
+        skill_registry.get_gemini_tools_payload()
+        if llm.provider_id == "gemini"
+        else skill_registry.get_ollama_tools_payload()
+    )
+
+    for step in range(max_steps):
+        turn_result = llm.generate_turn(messages=messages, tools=tools)
+
+        if not turn_result.has_tool_calls:
+            resposta_final = turn_result.content or "Não foi possível obter resposta da IA."
+            return resposta_final, llm.provider_id, llm.model_name
+
+        # O modelo solicitou uma ou mais chamadas de ferramentas
+        assistant_msg = {
+            "role": "assistant",
+            "content": turn_result.content or "",
+            "tool_calls": [
+                {
+                    "name": tc.name,
+                    "arguments": tc.arguments,
+                    "id": tc.id,
+                    "thought_signature": tc.thought_signature,
+                    "function": {"name": tc.name, "arguments": tc.arguments},
+                }
+                for tc in turn_result.tool_calls
+            ],
+        }
+        messages.append(assistant_msg)
+
+        # Executa cada skill e anexa o resultado
+        for tc in turn_result.tool_calls:
+            logger.info(f"Agente ({llm.provider_id}) executando Skill '{tc.name}' com argumentos: {tc.arguments}")
+            tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments)
+            messages.append({
+                "role": "tool",
+                "name": tc.name,
+                "content": tool_output,
+            })
+
+    # Caso exceda o limite de iterações, força geração da resposta textual com o contexto coletado
+    resposta_final = llm.generate(messages)
+    return resposta_final, llm.provider_id, llm.model_name
 
 
 def processar_chat(
@@ -71,7 +124,7 @@ def processar_chat(
     provedor: str | None = None,
     modelo: str | None = None,
 ) -> dict:
-    """Orquestra a conversa no chat: recupera histórico, persiste pergunta, chama o LLM e persiste a resposta."""
+    """Orquestra a conversa no chat: recupera histórico, persiste pergunta, roda o agente e persiste a resposta."""
     if conversa_id is not None:
         conversa = conversations_service.get_conversation_or_404(db, conversa_id, usuario_id)
         historico_para_ia = conversations_service.get_recent_history(db, conversa.id, limit=10)
@@ -88,7 +141,7 @@ def processar_chat(
         content=prompt,
     )
 
-    # 2. Executa a inferência no provedor selecionado
+    # 2. Executa o Agente com Skills
     resposta_ia, prov_usado, mod_usado = chat_com_assistente(
         db=db,
         prompt=prompt,
@@ -129,10 +182,11 @@ def processar_chat_stream(
     historico_manual: list[dict] | None = None,
     provedor: str | None = None,
     modelo: str | None = None,
+    max_steps: int = 5,
 ) -> Iterator[str]:
     """
-    Gera chunks de resposta em tempo real via Server-Sent Events (SSE).
-    Ao concluir o streaming, persiste a mensagem completa e atualiza o histórico no banco de dados.
+    Gera streaming em tempo real via Server-Sent Events (SSE).
+    Notifica o acionamento de ferramentas e transmite a resposta final token por token.
     """
     if conversa_id is not None:
         conversa = conversations_service.get_conversation_or_404(db, conversa_id, usuario_id)
@@ -150,16 +204,21 @@ def processar_chat_stream(
         content=prompt,
     )
 
-    # 2. Prepara mensagens e provider
-    messages = _montar_mensagens_chat(
+    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
+    messages = _montar_mensagens_iniciais(
         db=db,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
         historico=historico_para_ia,
     )
-    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
 
-    # 3. Notifica início com metadados
+    tools = (
+        skill_registry.get_gemini_tools_payload()
+        if llm.provider_id == "gemini"
+        else skill_registry.get_ollama_tools_payload()
+    )
+
+    # 2. Notifica início com metadados
     init_event = {
         "type": "init",
         "conversa_id": conversa.id,
@@ -170,35 +229,92 @@ def processar_chat_stream(
     }
     yield f"data: {json.dumps(init_event, ensure_ascii=False)}\n\n"
 
-    # 4. Transmite chunks
-    chunks_acumulados = []
-    for chunk in llm.stream(messages):
-        chunks_acumulados.append(chunk)
-        chunk_event = {
-            "type": "chunk",
-            "delta": chunk,
+    try:
+        # 3. Resolução de Tools
+        for step in range(max_steps):
+            turn_result = llm.generate_turn(messages=messages, tools=tools)
+
+            if not turn_result.has_tool_calls:
+                # Não há chamadas de ferramentas pendentes — agora podemos transmitir em streaming ou emitir o texto
+                break
+
+            assistant_msg = {
+                "role": "assistant",
+                "content": turn_result.content or "",
+                "tool_calls": [
+                    {
+                        "name": tc.name,
+                        "arguments": tc.arguments,
+                        "id": tc.id,
+                        "thought_signature": tc.thought_signature,
+                        "function": {"name": tc.name, "arguments": tc.arguments},
+                    }
+                    for tc in turn_result.tool_calls
+                ],
+            }
+            messages.append(assistant_msg)
+
+            for tc in turn_result.tool_calls:
+                tool_event = {
+                    "type": "tool_call",
+                    "tool": tc.name,
+                    "arguments": tc.arguments,
+                }
+                yield f"data: {json.dumps(tool_event, ensure_ascii=False)}\n\n"
+
+                tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments)
+                messages.append({
+                    "role": "tool",
+                    "name": tc.name,
+                    "content": tool_output,
+                })
+
+        # 4. Transmite a resposta final em streaming
+        chunks_acumulados = []
+        for chunk in llm.stream(messages):
+            chunks_acumulados.append(chunk)
+            chunk_event = {
+                "type": "chunk",
+                "delta": chunk,
+            }
+            yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+
+        resposta_completa = "".join(chunks_acumulados).strip()
+        if not resposta_completa:
+            resposta_completa = "Não foi possível gerar uma resposta textual."
+
+        # 5. Persiste a mensagem completa no banco
+        msg_assistant = conversations_service.save_message(
+            db=db,
+            conversa_id=conversa.id,
+            role="assistant",
+            content=resposta_completa,
+            model=f"{llm.provider_id}:{llm.model_name}",
+        )
+        conversations_service.touch_conversation(db, conversa.id)
+
+        # 6. Evento finalizador
+        done_event = {
+            "type": "done",
+            "conversa_id": conversa.id,
+            "mensagem_assistente_id": msg_assistant.id,
         }
-        yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps(done_event, ensure_ascii=False)}\n\n"
 
-    resposta_completa = "".join(chunks_acumulados).strip()
+    except Exception as exc:
+        logger.error(f"Erro no processamento de streaming da IA ({llm.provider_id}:{llm.model_name}): {exc}", exc_info=True)
+        err_msg = str(exc)
+        if hasattr(exc, "detail"):
+            err_msg = str(exc.detail)
 
-    # 5. Salva resposta completa no banco ao terminar
-    msg_assistant = conversations_service.save_message(
-        db=db,
-        conversa_id=conversa.id,
-        role="assistant",
-        content=resposta_completa,
-        model=f"{llm.provider_id}:{llm.model_name}",
-    )
-    conversations_service.touch_conversation(db, conversa.id)
-
-    # 6. Evento finalizador de conclusão
-    done_event = {
-        "type": "done",
-        "conversa_id": conversa.id,
-        "mensagem_assistente_id": msg_assistant.id,
-    }
-    yield f"data: {json.dumps(done_event, ensure_ascii=False)}\n\n"
+        # Notifica o cliente via SSE com evento de erro e encerra o stream sem travar o front
+        err_event = {
+            "type": "error",
+            "erro": err_msg,
+        }
+        yield f"data: {json.dumps(err_event, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'chunk', 'delta': f'\n\n⚠️ **Erro ao comunicar com a IA ({llm.provider_id}:{llm.model_name}):**\n{err_msg}'}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'conversa_id': conversa.id, 'mensagem_assistente_id': None}, ensure_ascii=False)}\n\n"
 
 
 def gerar_insights_vendas(db: Session, provedor: str | None = None, modelo: str | None = None) -> dict:
@@ -213,12 +329,12 @@ def gerar_insights_vendas(db: Session, provedor: str | None = None, modelo: str 
 
     receitas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pendente"
+            FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status.in_(["pendente", "atrasado"])
         )
     ) or Decimal("0")
     despesas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status == "pendente"
+            FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status.in_(["pendente", "atrasado"])
         )
     ) or Decimal("0")
 
@@ -237,14 +353,14 @@ def gerar_insights_vendas(db: Session, provedor: str | None = None, modelo: str 
     - Faturamento Bruto: R$ {faturamento_bruto:,.2f}
     - Faturamento Líquido (após descontos e taxas): R$ {faturamento_liquido:,.2f}
     - Total Concedido em Descontos/Taxas: R$ {total_descontos:,.2f}
-    - Contas a Receber Pendentes: R$ {receitas_pendentes:,.2f}
-    - Contas a Pagar Pendentes: R$ {despesas_pendentes:,.2f}
+    - Contas a Receber Pendentes/Atrasadas: R$ {receitas_pendentes:,.2f}
+    - Contas a Pagar Pendentes/Atrasadas: R$ {despesas_pendentes:,.2f}
     - Top Produtos Vendidos: {top_produtos_str}
 
     INSTRUÇÕES PARA A IA:
     Forneça um relatório executivo estruturado em 2 partes:
     1. RESUMO EXECUTIVO: Avaliação geral da saúde financeira e comercial com base nos dados.
-    2. ANÁLISE DETALHADA E RECOMENDAÇÕES: Identificação de pontos fortes, alertas de risco (ex: contas a pagar vs faturamento) e 3 ações práticas recomendadas para o gestor.
+    2. ANÁLISE DETALHADA E RECOMENDAÇÕES: Identificação de pontos fortes, alertas de risco e 3 ações práticas recomendadas para o gestor.
     """
 
     system_prompt = (

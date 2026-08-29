@@ -26,11 +26,11 @@ class Settings(BaseSettings):
 
     # Integração com Ollama IA (Local)
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "gemma4:e4b"
+    OLLAMA_MODEL: str = "granite3.2"
 
     # Integração com Google Gemini (Nuvem)
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-flash-latest"
+    GEMINI_MODEL: str = "gemini-3.5-flash"
 
 
 settings = Settings()

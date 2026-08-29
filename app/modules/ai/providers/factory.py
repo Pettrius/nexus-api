@@ -43,5 +43,5 @@ def get_llm_provider(
         modelo_gemini = modelo or settings.GEMINI_MODEL or "gemini-flash-latest"
         return GeminiProvider(api_key=gemini_key, model_name=modelo_gemini)
     else:
-        modelo_ollama = modelo or settings.OLLAMA_MODEL or "gemma4:e4b"
+        modelo_ollama = modelo or settings.OLLAMA_MODEL or "granite3.2"
         return OllamaProvider(model_name=modelo_ollama)

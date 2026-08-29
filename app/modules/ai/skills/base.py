@@ -1,0 +1,57 @@
+"""Definição base de Skills / Ferramentas para o Agente de IA."""
+from dataclasses import dataclass, field
+from typing import Any, Callable
+from sqlalchemy.orm import Session
+
+
+@dataclass
+class SkillDefinition:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    func: Callable[..., Any]
+    requires_db: bool = True
+
+    def to_gemini_declaration(self) -> dict[str, Any]:
+        """Converte a skill para a declaração no formato Google Gemini."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
+        }
+
+    def to_ollama_tool(self) -> dict[str, Any]:
+        """Converte a skill para a ferramenta no formato OpenAI/Ollama."""
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+    def execute(self, db: Session | None, **kwargs) -> Any:
+        """Executa a função subjacente com tratamento de dependência de banco de dados."""
+        if self.requires_db:
+            if db is None:
+                return {"erro": "Sessão de banco de dados do tenant é necessária para esta skill."}
+            return self.func(db=db, **kwargs)
+        return self.func(**kwargs)
+
+
+def skill(name: str, description: str, parameters: dict[str, Any], requires_db: bool = True):
+    """Decorador para registrar uma função Python como uma Skill do Agente de IA."""
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        skill_def = SkillDefinition(
+            name=name,
+            description=description.strip(),
+            parameters=parameters,
+            func=func,
+            requires_db=requires_db,
+        )
+        # Import tardio para evitar dependência circular
+        from app.modules.ai.skills.registry import skill_registry
+        skill_registry.register(skill_def)
+        return func
+    return decorator

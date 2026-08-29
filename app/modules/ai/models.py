@@ -12,8 +12,8 @@ class AIConfiguracao(TenantBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     provedor_padrao: Mapped[str] = mapped_column(String(50), nullable=False, default="gemini")
     gemini_api_key_cifrada: Mapped[str | None] = mapped_column(Text, nullable=True)
-    gemini_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="gemini-flash-latest")
-    ollama_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="gemma4:e4b")
+    gemini_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="gemini-3.5-flash")
+    ollama_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="granite3.2")
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

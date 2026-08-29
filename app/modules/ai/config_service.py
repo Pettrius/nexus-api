@@ -23,8 +23,8 @@ def get_or_create_tenant_config(db: Session) -> AIConfiguracao:
     if not config:
         config = AIConfiguracao(
             provedor_padrao="gemini" if settings.GEMINI_API_KEY else "ollama",
-            gemini_modelo=settings.GEMINI_MODEL or "gemini-flash-latest",
-            ollama_modelo=settings.OLLAMA_MODEL or "gemma4:e4b",
+            gemini_modelo=settings.GEMINI_MODEL or "gemini-3.5-flash",
+            ollama_modelo=settings.OLLAMA_MODEL or "granite3.2",
         )
         db.add(config)
         db.commit()
@@ -141,14 +141,39 @@ def update_tenant_config(db: Session, dados: AIConfiguracaoUpdate) -> dict:
     return get_tenant_config_schema(db)
 
 
+def get_installed_ollama_models(ollama_url: str | None = None) -> list[str]:
+    """Consulta os modelos realmente baixados e instalados no Ollama local."""
+    url = (ollama_url or settings.OLLAMA_BASE_URL).rstrip("/") + "/api/tags"
+    try:
+        with httpx.Client(timeout=2.0) as client:
+            resp = client.get(url)
+            if resp.status_code == 200:
+                data = resp.json()
+                models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+                return models
+    except Exception:
+        pass
+    return []
+
+
 def get_available_providers(db: Session | None = None) -> dict:
     """Retorna os provedores de IA e modelos disponíveis considerando a configuração do tenant."""
     gemini_key, _origem = get_effective_gemini_key(db)
     gemini_disponivel = bool(gemini_key)
 
+    # Consulta modelos locais instalados no Ollama
+    ollama_modelos_instalados = get_installed_ollama_models()
+    ollama_disponivel = len(ollama_modelos_instalados) > 0
+    if not ollama_modelos_instalados:
+        ollama_modelos_instalados = ["granite4.2:8b", "granite3.2", "granite3.2:8b", "gemma4:e4b"]
+
     provedor_padrao = "gemini" if gemini_disponivel else "ollama"
-    modelo_gemini_padrao = settings.GEMINI_MODEL or "gemini-flash-latest"
-    modelo_ollama_padrao = settings.OLLAMA_MODEL or "gemma4:e4b"
+    modelo_gemini_padrao = settings.GEMINI_MODEL or "gemini-3.5-flash"
+    
+    # Se o modelo padrão configurado não estiver instalado, seleciona o primeiro instalado
+    modelo_ollama_padrao = settings.OLLAMA_MODEL or "granite4.2:8b"
+    if ollama_modelos_instalados and modelo_ollama_padrao not in ollama_modelos_instalados:
+        modelo_ollama_padrao = ollama_modelos_instalados[0]
 
     if db is not None:
         try:
@@ -170,16 +195,16 @@ def get_available_providers(db: Session | None = None) -> dict:
             "descricao": "Alta performance, raciocínio avançado em nuvem e respostas quase instantâneas.",
             "disponivel": gemini_disponivel,
             "icone": "sparkles",
-            "modelos": ["gemini-flash-latest", "gemini-pro-latest"],
+            "modelos": ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"],
             "modelo_padrao": modelo_gemini_padrao,
         },
         {
             "id": "ollama",
-            "nome": "Ollama (IA Local)",
-            "descricao": "Execução 100% offline e privada no servidor local da empresa.",
-            "disponivel": True,
+            "nome": "Ollama (IA Local Privada)",
+            "descricao": "Execução 100% offline e privada no servidor local da empresa com suporte nativo a Tool Calling.",
+            "disponivel": ollama_disponivel,
             "icone": "cpu",
-            "modelos": [settings.OLLAMA_MODEL],
+            "modelos": ollama_modelos_instalados,
             "modelo_padrao": modelo_ollama_padrao,
         },
     ]
