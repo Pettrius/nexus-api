@@ -60,3 +60,16 @@ $$\text{Valor Líquido} = \text{Valor Sem Desconto} - \text{Desconto} - \text{To
   - `atrasado`: Título em aberto cuja `data_vencimento < hoje` e `status != pago`.
   - `pago`: Título liquidado com data de pagamento registrada.
   - `cancelado`: Título anulado por estorno ou cancelamento de venda.
+
+---
+
+## 5. Regras de Autenticação, Usuários e Gestão de Senhas
+
+* **Login Multi-Tenant:**
+  - Requer obrigatoriamente 3 parâmetros: `identificador` (empresa/tenant), `email` e `senha`.
+* **Segurança de Credenciais:**
+  - As senhas são protegidas por hash irreversível Bcrypt.
+* **Política de Redefinição e Esquecimento de Senhas:**
+  - O sistema **não implementa recuperação automática de senha** por e-mail ou SMS (não há botão "Esqueceu a Senha?" na tela de login nem endpoints de auto-recuperação).
+  - Toda alteração de senha deve ser efetuada manualmente pelo **Administrador da empresa (tenant)** por meio da atualização do registro do usuário (`PUT /usuarios/{usuario_id}`).
+

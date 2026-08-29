@@ -35,6 +35,7 @@ Gerenciamento unificado de todos os agentes que interagem com o sistema.
 * **Usuários do Sistema (`/usuarios`):**
   * Credenciais de login (e-mail + senha criptografada com Bcrypt) vinculadas a uma pessoa existente.
   * Controle de status (`ativo: true/false`) e auditoria de data do `ultimo_login`.
+  * **Gestão e Redefinição de Senhas:** O sistema **não** possui mecanismo de autoatendimento ("Esqueceu sua senha?") por e-mail/SMS. Redefinições ou trocas de senha em caso de esquecimento devem ser realizadas diretamente por um **Administrador** no formulário de edição do usuário (`PUT /usuarios/{id}`).
 
 ---
 
@@ -118,6 +119,12 @@ O copiloto estratégico e operacional do sistema.
 ### Fluxo C: Gestão de Cobranças e Inadimplência
 1. Consultar títulos em `GET /titulos` com filtro `status=atrasado` ou perguntar à IA: *"Quais clientes possuem contas em atraso?"*.
 2. Ao receber o valor, atualizar o título em `PUT /titulos/{id}` preenchendo a `data_pagamento` e alterando o status para `pago`.
+
+### Fluxo D: Esquecimento e Redefinição de Senhas de Usuários
+1. O usuário que perdeu o acesso deve contatar o **Administrador** da sua empresa (tenant). Não há botão ou envio automático de e-mail na tela de login.
+2. O Administrador acessa o menu de **Usuários** (`/usuarios`) no sistema.
+3. Localiza o usuário, abre a tela de edição (`PUT /usuarios/{id}`) e digita a nova senha.
+4. Após salvar, o colaborador acessa normalmente utilizando o `identificador` da empresa, seu `email` e a nova `senha`.
 
 ---
 

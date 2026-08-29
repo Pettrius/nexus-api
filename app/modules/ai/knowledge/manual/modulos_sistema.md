@@ -18,7 +18,8 @@ Este documento descreve a finalidade e capacidade de cada módulo do sistema ERP
   * `is_cliente`: Habilita a pessoa como compradora em vendas e ordens de serviço.
   * `is_fornecedor`: Habilita a pessoa como emissora de produtos e contas a pagar.
   * `is_funcionario`: Habilita a pessoa como colaboradora interna vinculada a um cargo (`role_id`).
-* **Usuários (`/usuarios`):** Credenciais de acesso (e-mail + senha com Bcrypt) vinculadas a uma pessoa com status ativo/inativo.
+* **Usuários (`/usuarios`):** Credenciais de acesso (e-mail + senha criptografada com Bcrypt) vinculadas a uma pessoa com status ativo/inativo.
+  * **Gestão e Redefinição de Senhas:** O NEXUS **não** possui mecanismo de autoatendimento ("Esqueceu sua senha?") por e-mail/SMS na tela de login. Em caso de esquecimento ou necessidade de troca, um usuário com perfil **Administrador** deve acessar o módulo de Usuários e atualizar a senha diretamente no cadastro (`PUT /usuarios/{id}`).
 
 ---
 

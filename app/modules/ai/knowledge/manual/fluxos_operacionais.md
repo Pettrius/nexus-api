@@ -52,3 +52,16 @@ Este documento serve como guia para a IA instruir o usuário sobre como realizar
 3. Ao receber um pagamento de cliente ou quitar uma dívida de fornecedor:
    - Atualize o título para `status = pago` e preencha a `data_pagamento`.
    - Lance juros ou descontos se houver divergência no valor recebido/pago.
+
+---
+
+## 🔑 Fluxo 5: Esquecimento, Redefinição ou Troca de Senha de Usuário
+1. **Aviso Importante:** A plataforma NEXUS **não possui** botão de autoatendimento ("Esqueceu a Senha?") nem envio automático de links ou códigos por e-mail/SMS na tela de login.
+2. **Solicitação ao Administrador:** O usuário deve contatar diretamente um Administrador da sua empresa (tenant).
+3. **Acesso do Administrador:**
+   - O Administrador faz login no sistema e navega até o menu de **Usuários** (`/usuarios`).
+   - Localiza o usuário que precisa da nova senha e abre o formulário de edição (`PUT /usuarios/{id}`).
+4. **Definição da Nova Senha:**
+   - O Administrador digita a nova senha desejada no campo correspondente e salva as alterações.
+5. **Novo Acesso:**
+   - O usuário acessa a tela de login, informa o `identificador` da empresa, seu `email` e a nova `senha` configurada pelo Administrador.
