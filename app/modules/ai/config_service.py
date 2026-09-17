@@ -106,6 +106,7 @@ def get_tenant_config_schema(db: Session) -> dict:
         "gemini_api_key_mascarada": mask_api_key(key_efetiva) if key_efetiva else None,
         "gemini_modelo": config.gemini_modelo,
         "ollama_modelo": config.ollama_modelo,
+        "ollama_base_url": getattr(config, "ollama_base_url", None) or settings.OLLAMA_BASE_URL,
         "origem_chave_gemini": origem,
         "atualizado_em": config.atualizado_em,
     }
@@ -121,6 +122,8 @@ def update_tenant_config(db: Session, dados: AIConfiguracaoUpdate) -> dict:
         config.gemini_modelo = dados.gemini_modelo.strip()
     if dados.ollama_modelo is not None:
         config.ollama_modelo = dados.ollama_modelo.strip()
+    if dados.ollama_base_url is not None:
+        config.ollama_base_url = dados.ollama_base_url.strip() or None
 
     if dados.remover_gemini_api_key:
         config.gemini_api_key_cifrada = None
@@ -161,8 +164,17 @@ def get_available_providers(db: Session | None = None) -> dict:
     gemini_key, _origem = get_effective_gemini_key(db)
     gemini_disponivel = bool(gemini_key)
 
-    # Consulta modelos locais instalados no Ollama
-    ollama_modelos_instalados = get_installed_ollama_models()
+    # Consulta modelos locais instalados no Ollama do tenant
+    tenant_ollama_url = settings.OLLAMA_BASE_URL
+    if db is not None:
+        try:
+            cfg_tenant = db.scalar(select(AIConfiguracao).limit(1))
+            if cfg_tenant and getattr(cfg_tenant, "ollama_base_url", None):
+                tenant_ollama_url = cfg_tenant.ollama_base_url
+        except Exception:
+            pass
+
+    ollama_modelos_instalados = get_installed_ollama_models(tenant_ollama_url)
     ollama_disponivel = len(ollama_modelos_instalados) > 0
     if not ollama_modelos_instalados:
         ollama_modelos_instalados = ["granite4.2:8b", "granite3.2", "granite3.2:8b", "gemma4:e4b"]
@@ -213,3 +225,32 @@ def get_available_providers(db: Session | None = None) -> dict:
         "provedor_padrao": provedor_padrao,
         "provedores": provedores,
     }
+
+
+def test_ollama_connection(ollama_url: str | None = None) -> dict:
+    """Testa a conectividade com o servidor Ollama (local ou rede) e lista os modelos disponíveis."""
+    target_url = (ollama_url or settings.OLLAMA_BASE_URL).strip().rstrip("/")
+    tags_url = f"{target_url}/api/tags"
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            resp = client.get(tags_url)
+            if resp.status_code == 200:
+                data = resp.json()
+                models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+                return {
+                    "online": True,
+                    "mensagem": f"Servidor Ollama conectado com sucesso em {target_url}!",
+                    "modelos_disponiveis": models,
+                }
+            else:
+                return {
+                    "online": False,
+                    "mensagem": f"O servidor respondeu com status {resp.status_code}: {resp.text[:120]}",
+                    "modelos_disponiveis": [],
+                }
+    except Exception as exc:
+        return {
+            "online": False,
+            "mensagem": f"Não foi possível conectar ao servidor Ollama em {target_url}. Verifique se o serviço está em execução.",
+            "modelos_disponiveis": [],
+        }

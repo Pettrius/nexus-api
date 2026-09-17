@@ -14,6 +14,7 @@ class AIConfiguracao(TenantBase):
     gemini_api_key_cifrada: Mapped[str | None] = mapped_column(Text, nullable=True)
     gemini_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="gemini-3.5-flash")
     ollama_modelo: Mapped[str] = mapped_column(String(100), nullable=False, default="granite3.2")
+    ollama_base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

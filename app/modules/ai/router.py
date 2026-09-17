@@ -17,6 +17,8 @@ from app.modules.ai.schemas import (
     SugestaoEstoqueResponse,
     TestarChaveRequest,
     TestarChaveResponse,
+    TestarOllamaRequest,
+    TestarOllamaResponse,
 )
 
 router = APIRouter(prefix="/ai", tags=["Inteligência Artificial (Gemini & Ollama)"])
@@ -51,6 +53,16 @@ def testar_chave_gemini(
     """Valida em tempo real se uma chave do Google Gemini é válida e lista os modelos disponíveis."""
     resultado = config_service.test_gemini_key(api_key=body.gemini_api_key)
     return TestarChaveResponse(**resultado)
+
+@router.post("/configuracao/testar-ollama", response_model=TestarOllamaResponse)
+def testar_servidor_ollama(
+    body: TestarOllamaRequest,
+    _user: CurrentUser = Depends(get_current_user),
+):
+    """Testa em tempo real a conectividade com o servidor Ollama informado e lista seus modelos."""
+    resultado = config_service.test_ollama_connection(ollama_url=body.ollama_base_url)
+    return TestarOllamaResponse(**resultado)
+
 
 
 @router.get("/provedores", response_model=ProvedoresResponse)

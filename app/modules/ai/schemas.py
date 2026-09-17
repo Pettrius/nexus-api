@@ -66,6 +66,7 @@ class AIConfiguracaoResponse(BaseModel):
     gemini_api_key_mascarada: str | None = None
     gemini_modelo: str
     ollama_modelo: str
+    ollama_base_url: str | None = None
     origem_chave_gemini: Literal["tenant", "servidor", "nenhuma"]
     atualizado_em: datetime | None = None
 
@@ -76,6 +77,7 @@ class AIConfiguracaoUpdate(BaseModel):
     remover_gemini_api_key: bool = Field(False, description="Se True, remove a chave configurada no tenant")
     gemini_modelo: str | None = Field(None, description="Modelo padrão do Gemini")
     ollama_modelo: str | None = Field(None, description="Modelo padrão do Ollama")
+    ollama_base_url: str | None = Field(None, description="URL do servidor Ollama (ex: http://localhost:11434 ou IP na rede local)")
 
 
 class TestarChaveRequest(BaseModel):
@@ -131,3 +133,13 @@ class SugestaoEstoqueResponse(BaseModel):
     parecer_geral_ia: str
     modelo: str
     provedor: str = "gemini"
+
+
+class TestarOllamaRequest(BaseModel):
+    ollama_base_url: str | None = Field(None, description="URL do servidor Ollama a ser testada (ex: http://localhost:11434 ou IP na rede)")
+
+
+class TestarOllamaResponse(BaseModel):
+    online: bool
+    mensagem: str
+    modelos_disponiveis: list[str] = []
