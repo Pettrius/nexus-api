@@ -30,7 +30,7 @@ Este documento serve como guia para a IA instruir o usuário sobre como realizar
    - Acesse Movimentações de Estoque (`POST /produtos/movimentacoes`).
    - Crie uma movimentação com `tipo = entrada`, indicando o `produto_id`, a `quantidade` recebida e o `motivo` (ex: "Compra Fornecedor NF 1234").
    - O saldo atual é somado imediatamente no catálogo.
-4. **Registrar Contas a Pagar (Opcional):**
+4. **Registrar Contas a Pagar :**
    - No módulo Financeiro, lance o título de despesa correspondente à compra realizada para controle de fluxo de caixa.
 
 ---

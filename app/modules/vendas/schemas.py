@@ -29,8 +29,13 @@ class VendaCreate(BaseModel):
 
 
 class VendaUpdate(BaseModel):
+    cliente_id: int | None = None
+    vendedor_id: int | None = None
+    percentual_desconto: Decimal | None = None
     status: Literal["prospecto", "concluida", "cancelada"] | None = None
     observacoes: str | None = None
+    itens: list[ItemVendaInput] | None = None
+    pagamentos: list[PagamentoVendaInput] | None = None
 
 
 class ItemVendaRead(BaseModel):

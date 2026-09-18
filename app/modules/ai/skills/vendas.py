@@ -127,7 +127,7 @@ def ranking_produtos_mais_vendidos(db: Session, limite: int = 5) -> dict:
             },
             "cliente_id": {
                 "type": "integer",
-                "description": "Filtrar vendas de um cliente específico (opcional)",
+                "description": "Filtrar vendas de um cliente específico ",
             },
         },
     },

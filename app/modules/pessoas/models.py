@@ -23,6 +23,15 @@ class Pessoa(TenantBase):
     email: Mapped[str | None] = mapped_column(String(100))   # contato (diferente do login)
     telefone: Mapped[str | None] = mapped_column(String(20))
 
+    # Endereço
+    cep: Mapped[str | None] = mapped_column(String(9))
+    logradouro: Mapped[str | None] = mapped_column(String(200))
+    numero: Mapped[str | None] = mapped_column(String(20))
+    complemento: Mapped[str | None] = mapped_column(String(100))
+    bairro: Mapped[str | None] = mapped_column(String(100))
+    cidade: Mapped[str | None] = mapped_column(String(100))
+    uf: Mapped[str | None] = mapped_column(String(2))
+
     is_cliente: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_fornecedor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_funcionario: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

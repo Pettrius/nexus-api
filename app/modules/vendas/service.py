@@ -186,23 +186,77 @@ def create_venda(db: Session, data: VendaCreate, usuario_id: int | None = None) 
 
 def update_venda(db: Session, venda: Venda, data: VendaUpdate, usuario_id: int | None = None) -> Venda:
     old_status = venda.status
-    for campo, valor in data.model_dump(exclude_unset=True).items():
-        setattr(venda, campo, valor)
+
+    if data.cliente_id is not None:
+        venda.cliente_id = data.cliente_id
+    if data.vendedor_id is not None:
+        venda.vendedor_id = data.vendedor_id
+    if data.percentual_desconto is not None:
+        venda.percentual_desconto = data.percentual_desconto
+    if data.observacoes is not None:
+        venda.observacoes = data.observacoes
+
+    novos_itens_db: list[ItemVenda] | None = None
+    if data.itens is not None:
+        db.query(ItemVenda).filter(ItemVenda.venda_id == venda.id).delete()
+        valor_sem_desconto = Decimal("0")
+        novos_itens_db = []
+        for item in data.itens:
+            subtotal = item.quantidade * item.preco_unitario
+            valor_sem_desconto += subtotal
+            novos_itens_db.append(ItemVenda(
+                venda_id=venda.id,
+                produto_id=item.produto_id,
+                quantidade=item.quantidade,
+                preco_unitario=item.preco_unitario,
+                subtotal=subtotal,
+            ))
+        db.add_all(novos_itens_db)
+        venda.valor_sem_desconto = valor_sem_desconto
+
+    novos_pagamentos_db: list[VendaPagamento] | None = None
+    if data.pagamentos is not None:
+        db.query(VendaPagamento).filter(VendaPagamento.venda_id == venda.id).delete()
+        valor_taxa_total = Decimal("0")
+        novos_pagamentos_db = []
+        for pag in data.pagamentos:
+            forma = db.get(FormaPagamento, pag.forma_pagamento_id)
+            taxa = Decimal("0")
+            if forma:
+                taxa = (pag.valor * forma.taxa_percentual / 100) + forma.taxa_fixa
+            valor_liquido_pag = pag.valor - taxa
+            valor_taxa_total += taxa
+            novos_pagamentos_db.append(VendaPagamento(
+                venda_id=venda.id,
+                forma_pagamento_id=pag.forma_pagamento_id,
+                valor=pag.valor,
+                valor_taxa=taxa,
+                valor_liquido=valor_liquido_pag,
+            ))
+        db.add_all(novos_pagamentos_db)
+        venda.valor_taxa_pagamento = valor_taxa_total
+
+    if data.itens is not None or data.percentual_desconto is not None or data.pagamentos is not None:
+        venda.valor_com_desconto = venda.valor_sem_desconto * (1 - (venda.percentual_desconto or Decimal("0")) / 100)
+        venda.valor_liquido = venda.valor_com_desconto - (venda.valor_taxa_pagamento or Decimal("0"))
+
+    if data.status is not None:
+        venda.status = data.status
     new_status = venda.status
 
     if old_status != "concluida" and new_status == "concluida":
-        itens = get_itens_venda(db, venda.id)
-        _baixar_estoque_venda(db, venda, itens, usuario_id)
-        pagamentos = get_pagamentos_venda(db, venda.id)
-        _gerar_titulos_financeiros_venda(db, venda, pagamentos)
+        itens_para_baixar = novos_itens_db if novos_itens_db is not None else get_itens_venda(db, venda.id)
+        _baixar_estoque_venda(db, venda, itens_para_baixar, usuario_id)
+        pagamentos_para_titulos = novos_pagamentos_db if novos_pagamentos_db is not None else get_pagamentos_venda(db, venda.id)
+        _gerar_titulos_financeiros_venda(db, venda, pagamentos_para_titulos)
     elif old_status == "concluida" and new_status == "cancelada":
         _estornar_estoque_venda(db, venda, usuario_id)
         _cancelar_titulos_financeiros_venda(db, venda.id)
     elif old_status == "cancelada" and new_status == "concluida":
-        itens = get_itens_venda(db, venda.id)
-        _baixar_estoque_venda(db, venda, itens, usuario_id)
-        pagamentos = get_pagamentos_venda(db, venda.id)
-        _gerar_titulos_financeiros_venda(db, venda, pagamentos)
+        itens_para_baixar = novos_itens_db if novos_itens_db is not None else get_itens_venda(db, venda.id)
+        _baixar_estoque_venda(db, venda, itens_para_baixar, usuario_id)
+        pagamentos_para_titulos = novos_pagamentos_db if novos_pagamentos_db is not None else get_pagamentos_venda(db, venda.id)
+        _gerar_titulos_financeiros_venda(db, venda, pagamentos_para_titulos)
 
     db.commit()
     db.refresh(venda)

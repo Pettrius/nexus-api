@@ -8,13 +8,13 @@ from app.modules.pessoas.models import Pessoa, Role
 
 @skill(
     name="buscar_pessoas",
-    description="Pesquisa clientes, fornecedores e colaboradores cadastrados por nome, CPF/CNPJ, e-mail ou telefone.",
+    description="Pesquisa clientes, fornecedores e colaboradores cadastrados por nome, CPF/CNPJ, e-mail, telefone ou cidade.",
     parameters={
         "type": "object",
         "properties": {
             "termo": {
                 "type": "string",
-                "description": "Texto a buscar (nome, documento, e-mail ou telefone)",
+                "description": "Texto a buscar (nome, documento, e-mail, telefone, bairro ou cidade)",
             },
             "tipo": {
                 "type": "string",
@@ -52,6 +52,8 @@ def buscar_pessoas(
                 Pessoa.cpf_cnpj.ilike(f"%{t}%"),
                 Pessoa.email.ilike(f"%{t}%"),
                 Pessoa.telefone.ilike(f"%{t}%"),
+                Pessoa.cidade.ilike(f"%{t}%"),
+                Pessoa.bairro.ilike(f"%{t}%"),
             )
         )
 
@@ -69,6 +71,10 @@ def buscar_pessoas(
             role = db.get(Role, p.role_id)
             if role: role_nome = role.nome
 
+        cidade_uf = None
+        if p.cidade:
+            cidade_uf = f"{p.cidade}/{p.uf}" if p.uf else p.cidade
+
         resultado.append({
             "id": p.id,
             "nome": p.nome,
@@ -76,6 +82,7 @@ def buscar_pessoas(
             "cpf_cnpj": p.cpf_cnpj,
             "email": p.email,
             "telefone": p.telefone,
+            "cidade": cidade_uf,
             "cargo": role_nome,
         })
 
@@ -87,7 +94,7 @@ def buscar_pessoas(
 
 @skill(
     name="detalhar_pessoa",
-    description="Obtém os dados cadastrais completos de uma pessoa/cliente/fornecedor específico.",
+    description="Obtém os dados cadastrais completos (incluindo endereço e contato) de uma pessoa/cliente/fornecedor específico.",
     parameters={
         "type": "object",
         "properties": {
@@ -114,6 +121,27 @@ def detalhar_pessoa(db: Session, pessoa_id: int) -> dict:
         role = db.get(Role, p.role_id)
         if role: role_nome = role.nome
 
+    endereco_formatado = None
+    if p.logradouro or p.cidade or p.cep:
+        partes = []
+        if p.logradouro:
+            logr = p.logradouro
+            if p.numero:
+                logr += f", {p.numero}"
+            if p.complemento:
+                logr += f" ({p.complemento})"
+            partes.append(logr)
+        if p.bairro:
+            partes.append(f"Bairro: {p.bairro}")
+        if p.cidade:
+            cid = p.cidade
+            if p.uf:
+                cid += f" - {p.uf}"
+            partes.append(cid)
+        if p.cep:
+            partes.append(f"CEP: {p.cep}")
+        endereco_formatado = " • ".join(partes)
+
     return {
         "id": p.id,
         "nome": p.nome,
@@ -121,6 +149,14 @@ def detalhar_pessoa(db: Session, pessoa_id: int) -> dict:
         "cpf_cnpj": p.cpf_cnpj,
         "email": p.email,
         "telefone": p.telefone,
+        "endereco_formatado": endereco_formatado,
+        "cep": p.cep,
+        "logradouro": p.logradouro,
+        "numero": p.numero,
+        "complemento": p.complemento,
+        "bairro": p.bairro,
+        "cidade": p.cidade,
+        "uf": p.uf,
         "cargo": role_nome,
         "ativo": p.ativo,
         "data_cadastro": p.data_cadastro.strftime("%d/%m/%Y") if p.data_cadastro else None,

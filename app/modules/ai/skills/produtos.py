@@ -132,7 +132,7 @@ def detalhar_produto(db: Session, produto_id: int) -> dict:
         "properties": {
             "produto_id": {
                 "type": "integer",
-                "description": "ID numérico do produto (opcional)",
+                "description": "ID numérico do produto ",
             },
             "tipo": {
                 "type": "string",

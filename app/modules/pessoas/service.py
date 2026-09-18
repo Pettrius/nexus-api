@@ -1,3 +1,4 @@
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -44,7 +45,7 @@ def delete_role(db: Session, role: Role) -> None:
 # ── Pessoa ───────────────────────────────────────────────────────────────────
 
 def list_pessoas(db: Session, skip: int = 0, limit: int = 50) -> list[Pessoa]:
-    return list(db.scalars(select(Pessoa).offset(skip).limit(limit)).all())
+    return list(db.scalars(select(Pessoa).order_by(Pessoa.nome.asc()).offset(skip).limit(limit)).all())
 
 
 def get_pessoa(db: Session, pessoa_id: int) -> Pessoa | None:
@@ -52,6 +53,13 @@ def get_pessoa(db: Session, pessoa_id: int) -> Pessoa | None:
 
 
 def create_pessoa(db: Session, data: PessoaCreate) -> Pessoa:
+    if data.cpf_cnpj:
+        existente = db.scalar(select(Pessoa).where(Pessoa.cpf_cnpj == data.cpf_cnpj))
+        if existente:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"O CPF/CNPJ informado já está cadastrado para '{existente.nome}'."
+            )
     pessoa = Pessoa(**data.model_dump())
     db.add(pessoa)
     db.commit()
@@ -60,7 +68,16 @@ def create_pessoa(db: Session, data: PessoaCreate) -> Pessoa:
 
 
 def update_pessoa(db: Session, pessoa: Pessoa, data: PessoaUpdate) -> Pessoa:
-    for campo, valor in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    novo_cpf_cnpj = updates.get("cpf_cnpj")
+    if novo_cpf_cnpj and novo_cpf_cnpj != pessoa.cpf_cnpj:
+        existente = db.scalar(select(Pessoa).where(Pessoa.cpf_cnpj == novo_cpf_cnpj, Pessoa.id != pessoa.id))
+        if existente:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"O CPF/CNPJ informado já está cadastrado para '{existente.nome}'."
+            )
+    for campo, valor in updates.items():
         setattr(pessoa, campo, valor)
     db.commit()
     db.refresh(pessoa)
@@ -68,6 +85,9 @@ def update_pessoa(db: Session, pessoa: Pessoa, data: PessoaUpdate) -> Pessoa:
 
 
 def delete_pessoa(db: Session, pessoa: Pessoa) -> None:
+    usuario_vinculado = db.scalar(select(Usuario).where(Usuario.pessoa_id == pessoa.id))
+    if usuario_vinculado:
+        db.delete(usuario_vinculado)
     db.delete(pessoa)
     db.commit()
 

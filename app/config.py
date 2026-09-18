@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     TENANT_POOL_SIZE: int = 3
     TENANT_MAX_OVERFLOW: int = 2
 
-    # Descriptografia de credencial dedicada de tenant (opcional)
+    # Descriptografia de credencial dedicada de tenant 
     FERNET_KEY: str | None = None
 
     # Integração com Ollama IA (Local)

@@ -20,7 +20,7 @@ Antes de iniciar, certifique-se de ter instalado em sua máquina:
 * **Python** (versão 3.10 ou superior)
 * **MySQL Server** (rodando na porta padrão `3306`)
 * **Git**
-* *(Opcional)* **Ollama** (para executar o modelo de IA local)
+* ** **Ollama** (para executar o modelo de IA local)
 
 ---
 
