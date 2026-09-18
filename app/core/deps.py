@@ -58,4 +58,19 @@ def get_tenant_session(
     try:
         yield db
     finally:
-        db.close()
+        db.close()
+
+
+def require_super_tenant(
+    user: CurrentUser = Depends(get_current_user),
+    catalog: Session = Depends(get_catalog_session),
+) -> CurrentUser:
+    """Garante que a requisição partiu do super tenant ('demo')."""
+    tenant = catalog_service.get_tenant_by_id(catalog, user.tenant_id)
+    if tenant is None or tenant.identificador.lower() != "demo":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acesso restrito ao super administrador da plataforma (tenant demo).",
+        )
+    return user
+

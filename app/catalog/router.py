@@ -9,7 +9,7 @@ from app.catalog.schemas import (
     TenantRead,
     TenantStatusUpdate,
 )
-from app.core.deps import CurrentUser, get_current_user
+from app.core.deps import CurrentUser, get_current_user, require_super_tenant
 from app.database.catalog import get_catalog_session
 
 router = APIRouter(prefix="/tenants", tags=["Tenants & Empresas"])
@@ -40,9 +40,9 @@ def list_tenants(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     catalog: Session = Depends(get_catalog_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_super_tenant),
 ):
-    """Lista todas as empresas cadastradas no catálogo mestre."""
+    """Lista todas as empresas cadastradas no catálogo mestre (Super Tenant 'demo')."""
     return service.list_tenants(catalog, skip=skip, limit=limit)
 
 
@@ -50,9 +50,9 @@ def list_tenants(
 def get_tenant(
     tenant_id: int,
     catalog: Session = Depends(get_catalog_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_super_tenant),
 ):
-    """Obtém detalhes do tenant por ID."""
+    """Obtém detalhes do tenant por ID (Super Tenant 'demo')."""
     tenant = service.get_tenant_by_id(catalog, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant não localizado")
@@ -64,7 +64,7 @@ def get_tenant(
 def create_tenant_manual(
     body: TenantCreate,
     catalog: Session = Depends(get_catalog_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_super_tenant),
 ):
     """Cadastro manual de tenant pelo administrador da plataforma."""
     if service.get_tenant_by_identificador(catalog, body.identificador) is not None:
@@ -80,7 +80,7 @@ def update_tenant_status(
     tenant_id: int,
     body: TenantStatusUpdate,
     catalog: Session = Depends(get_catalog_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_super_tenant),
 ):
     """Ativa ou suspende o acesso de um tenant à plataforma."""
     tenant = service.get_tenant_by_id(catalog, tenant_id)
