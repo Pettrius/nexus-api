@@ -182,9 +182,9 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
 
         return TenantProvisionResponse(
             tenant=TenantRead.model_validate(tenant),
-            access_token=token_data["access_token"],
-            refresh_token=token_data["refresh_token"],
-            token_type="bearer",
+            access_token=token_data.access_token,
+            refresh_token=token_data.refresh_token,
+            token_type=token_data.token_type,
         )
     finally:
         tenant_session.close()
