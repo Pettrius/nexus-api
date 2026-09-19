@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, get_tenant_session, CurrentUser
+from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.permissions import Permissao
 from app.modules.produtos import service
 from app.modules.produtos.schemas import (
     MovimentacaoCreate, MovimentacaoRead,
@@ -20,7 +21,7 @@ def list_produtos(
     limit: int = Query(50, ge=1, le=200),
     fornecedor_id: int | None = Query(None, description="Filtrar por ID do fornecedor"),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
     return service.list_produtos(db, skip=skip, limit=limit, fornecedor_id=fornecedor_id)
 
@@ -31,7 +32,7 @@ def list_produtos_por_fornecedor(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
     return service.list_produtos_por_fornecedor(db, fornecedor_id=fornecedor_id, skip=skip, limit=limit)
 
@@ -41,7 +42,7 @@ def list_produtos_por_fornecedor(
 def get_produto(
     produto_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
     produto = service.get_produto(db, produto_id)
     if produto is None:
@@ -53,7 +54,7 @@ def get_produto(
 def create_produto(
     body: ProdutoCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_CRIAR)),
 ):
     return service.create_produto(db, body)
 
@@ -63,7 +64,7 @@ def update_produto(
     produto_id: int,
     body: ProdutoUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_EDITAR)),
 ):
     produto = service.get_produto(db, produto_id)
     if produto is None:
@@ -75,7 +76,7 @@ def update_produto(
 def delete_produto(
     produto_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_EXCLUIR)),
 ):
     produto = service.get_produto(db, produto_id)
     if produto is None:
@@ -89,7 +90,7 @@ def delete_produto(
 def list_fornecedores_produto(
     produto_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
     return service.list_fornecedores_produto(db, produto_id)
 
@@ -98,7 +99,7 @@ def list_fornecedores_produto(
 def create_produto_fornecedor(
     body: ProdutoFornecedorCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_EDITAR)),
 ):
     return service.create_produto_fornecedor(db, body)
 
@@ -107,7 +108,7 @@ def create_produto_fornecedor(
 def delete_produto_fornecedor(
     pf_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_EDITAR)),
 ):
     if not service.delete_produto_fornecedor(db, pf_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vinculo nao encontrado")
@@ -121,7 +122,7 @@ def list_movimentacoes(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
     return service.list_movimentacoes(db, produto_id, skip, limit)
 
@@ -130,7 +131,7 @@ def list_movimentacoes(
 def create_movimentacao(
     body: MovimentacaoCreate,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.ESTOQUE_MOVIMENTAR)),
 ):
     """Registra entrada ou saida de estoque e atualiza saldo do produto."""
     produto = service.get_produto(db, body.produto_id)

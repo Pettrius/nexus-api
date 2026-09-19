@@ -21,5 +21,10 @@ class Tenant(CatalogBase):
     db_senha_cifrada: Mapped[bytes | None] = mapped_column(LargeBinary(512))  # sempre cifrada
 
     ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Super tenant: administra a plataforma inteira (gestão de tenants).
+    # Nunca é concedido pelo auto-cadastro público — só por marcação manual/seed.
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
     data_criacao: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     data_atualizacao: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())

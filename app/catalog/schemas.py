@@ -27,6 +27,7 @@ class TenantRead(BaseModel):
     db_port: int
     db_name: str
     ativo: bool
+    is_platform_admin: bool = False
     data_criacao: datetime
 
 

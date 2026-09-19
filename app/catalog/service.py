@@ -10,6 +10,7 @@ from app.catalog.schemas import (
     TenantRead,
 )
 from app.config import settings
+from app.core.permissions import PAPEIS_PADRAO
 from app.core.security import encrypt_db_password, hash_password
 from app.database.tenant import (
     TenantBase,
@@ -19,7 +20,7 @@ from app.database.tenant import (
 from app.modules.auth import service as auth_service
 from app.modules.empresa.models import Empresa
 from app.modules.financeiros.models import CategoriaFinanceira, FormaPagamento
-from app.modules.pessoas.models import Pessoa, Role, Usuario
+from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 
 
 def get_tenant_by_id(db: Session, tenant_id: int) -> Tenant | None:
@@ -55,6 +56,7 @@ def create_tenant(db: Session, data: TenantCreate) -> Tenant:
         db_user=data.db_user,
         db_senha_cifrada=db_senha_cifrada,
         ativo=True,
+        is_platform_admin=False,  # concedido apenas manualmente, nunca pela API
     )
     db.add(tenant)
     db.commit()
@@ -97,6 +99,7 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         db_user=None,  # usa credencial compartilhada configurada no settings
         db_senha_cifrada=None,
         ativo=True,
+        is_platform_admin=False,  # auto-cadastro nunca cria administrador da plataforma
     )
     catalog_db.add(tenant)
     catalog_db.commit()
@@ -127,12 +130,16 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         )
         tenant_session.add(empresa)
 
-        # Roles padrão
-        role_admin = Role(nome="Administrador", descricao="Acesso total ao sistema")
-        role_vendedor = Role(nome="Vendedor", descricao="Acesso ao catálogo e PDV")
-        role_caixa = Role(nome="Caixa", descricao="Operação de frente de caixa")
-        tenant_session.add_all([role_admin, role_vendedor, role_caixa])
+        # Papéis padrão, já com as permissões definidas em app.core.permissions.
+        # "Administrador" nasce com is_admin=True: acesso total, sem lista fixa.
+        roles_criados: dict[str, Role] = {}
+        for nome_papel, descricao, is_admin, permissoes in PAPEIS_PADRAO:
+            role = Role(nome=nome_papel, descricao=descricao, is_admin=is_admin)
+            role.permissoes = [RolePermissao(permissao=p.value) for p in permissoes]
+            tenant_session.add(role)
+            roles_criados[nome_papel] = role
         tenant_session.flush()
+        role_admin = roles_criados["Administrador"]
 
         # Pessoa & Usuário Administrador
         pessoa_admin = Pessoa(

@@ -65,6 +65,7 @@ def run_seed() -> None:
                 db_host="localhost",
                 db_port=3306,
                 db_name="gestao_comercial_tenant_demo",
+                is_platform_admin=True,  # tenant de administração da plataforma
             )
             catalog_db.add(tenant)
             catalog_db.commit()
@@ -90,12 +91,13 @@ def run_seed() -> None:
         # Role admin
         role = db.query(Role).filter_by(nome="admin").first()
         if role is None:
-            role = Role(nome="admin", descricao="Administrador do sistema")
+            role = Role(nome="admin", descricao="Administrador do sistema", is_admin=True)
             db.add(role)
             db.flush()
-            print("  [OK] Role 'admin' criado.")
+            print("  [OK] Role 'admin' criado (acesso total).")
         else:
-            print("  [SKIP] Role 'admin' ja existe.")
+            role.is_admin = True
+            print("  [SKIP] Role 'admin' ja existe (marcado com acesso total).")
 
         # Pessoa
         pessoa = db.query(Pessoa).filter_by(cpf_cnpj="00000000000").first()

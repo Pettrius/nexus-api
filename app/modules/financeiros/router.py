@@ -2,7 +2,8 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, get_tenant_session, CurrentUser
+from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.permissions import Permissao
 from app.modules.financeiros import service
 from app.modules.financeiros.schemas import (
     CategoriaCreate, CategoriaRead, CategoriaUpdate,
@@ -18,7 +19,7 @@ router = APIRouter(tags=["Financeiro"])
 @router.get("/formas-pagamento", response_model=list[FormaPagamentoRead])
 def list_formas_pagamento(
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     return service.list_formas_pagamento(db)
 
@@ -27,7 +28,7 @@ def list_formas_pagamento(
 def get_forma_pagamento(
     fp_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     fp = service.get_forma_pagamento(db, fp_id)
     if fp is None:
@@ -39,7 +40,7 @@ def get_forma_pagamento(
 def create_forma_pagamento(
     body: FormaPagamentoCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     return service.create_forma_pagamento(db, body)
 
@@ -49,7 +50,7 @@ def update_forma_pagamento(
     fp_id: int,
     body: FormaPagamentoUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     fp = service.get_forma_pagamento(db, fp_id)
     if fp is None:
@@ -61,7 +62,7 @@ def update_forma_pagamento(
 def delete_forma_pagamento(
     fp_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     fp = service.get_forma_pagamento(db, fp_id)
     if fp is None:
@@ -74,7 +75,7 @@ def delete_forma_pagamento(
 @router.get("/categorias-financeiras", response_model=list[CategoriaRead])
 def list_categorias(
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     return service.list_categorias(db)
 
@@ -83,7 +84,7 @@ def list_categorias(
 def get_categoria(
     cat_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     cat = service.get_categoria(db, cat_id)
     if cat is None:
@@ -95,7 +96,7 @@ def get_categoria(
 def create_categoria(
     body: CategoriaCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     return service.create_categoria(db, body)
 
@@ -105,7 +106,7 @@ def update_categoria(
     cat_id: int,
     body: CategoriaUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     cat = service.get_categoria(db, cat_id)
     if cat is None:
@@ -117,7 +118,7 @@ def update_categoria(
 def delete_categoria(
     cat_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CONFIGURAR)),
 ):
     cat = service.get_categoria(db, cat_id)
     if cat is None:
@@ -140,7 +141,7 @@ def list_titulos(
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     return service.list_titulos(
         db=db,
@@ -161,7 +162,7 @@ def list_titulos(
 def get_titulo(
     titulo_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
     titulo = service.get_titulo(db, titulo_id)
     if titulo is None:
@@ -173,7 +174,7 @@ def get_titulo(
 def create_titulo(
     body: TituloCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_CRIAR)),
 ):
     return service.create_titulo(db, body)
 
@@ -183,7 +184,7 @@ def update_titulo(
     titulo_id: int,
     body: TituloUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_EDITAR)),
 ):
     titulo = service.get_titulo(db, titulo_id)
     if titulo is None:
@@ -195,7 +196,7 @@ def update_titulo(
 def delete_titulo(
     titulo_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_EXCLUIR)),
 ):
     titulo = service.get_titulo(db, titulo_id)
     if titulo is None:

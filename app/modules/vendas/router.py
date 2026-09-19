@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, get_tenant_session, CurrentUser
+from app.core.authz import AcessoUsuario
+from app.core.deps import CurrentUser, get_current_access, get_tenant_session, require_permission
+from app.core.permissions import Permissao
 from app.modules.vendas import service
 from app.modules.vendas.schemas import (
     ItemVendaRead, VendaCreate, VendaRead, VendaUpdate, VendaPagamentoRead,
@@ -16,7 +18,7 @@ def list_vendas(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
     return service.list_vendas(db, skip, limit)
 
@@ -25,7 +27,7 @@ def list_vendas(
 def get_venda(
     venda_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
     venda = service.get_venda(db, venda_id)
     if venda is None:
@@ -37,7 +39,7 @@ def get_venda(
 def get_itens_venda(
     venda_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
     return service.get_itens_venda(db, venda_id)
 
@@ -46,7 +48,7 @@ def get_itens_venda(
 def get_pagamentos_venda(
     venda_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
     return service.get_pagamentos_venda(db, venda_id)
 
@@ -56,7 +58,7 @@ def get_pagamentos_venda(
 def create_venda(
     body: VendaCreate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_CRIAR)),
 ):
     """Cria venda completa com itens e pagamentos."""
     if not body.itens:
@@ -72,11 +74,21 @@ def update_venda(
     venda_id: int,
     body: VendaUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    acesso: AcessoUsuario = Depends(get_current_access),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_EDITAR)),
 ):
     venda = service.get_venda(db, venda_id)
     if venda is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Venda nao encontrada")
+
+    # Cancelar estorna estoque e financeiro: exige permissão própria, além de editar.
+    if body.status == "cancelada" and venda.status != "cancelada":
+        if not acesso.pode(Permissao.VENDAS_CANCELAR):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Seu perfil de acesso não permite cancelar vendas.",
+            )
+
     return service.update_venda(db, venda, body, usuario_id=_user.id)
 
 
@@ -84,7 +96,7 @@ def update_venda(
 def delete_venda(
     venda_id: int,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_EXCLUIR)),
 ):
     venda = service.get_venda(db, venda_id)
     if venda is None:

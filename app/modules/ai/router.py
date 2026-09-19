@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, get_tenant_session, CurrentUser
+from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.permissions import Permissao
 from app.modules.ai import config_service, conversations_service, service
 from app.modules.ai.schemas import (
     AIChatRequest,
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/ai", tags=["Inteligência Artificial (Gemini & Ollam
 @router.get("/configuracao", response_model=AIConfiguracaoResponse)
 def obter_configuracao_ia(
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Retorna as configurações atuais de IA da empresa (provedor padrão, modelo e chave mascarada)."""
     return config_service.get_tenant_config_schema(db=db)
@@ -39,7 +40,7 @@ def obter_configuracao_ia(
 def atualizar_configuracao_ia(
     body: AIConfiguracaoUpdate,
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_CONFIGURAR)),
 ):
     """Atualiza as preferências de IA da empresa (salva/remove chave do Gemini e altera provedor padrão)."""
     return config_service.update_tenant_config(db=db, dados=body)
@@ -48,7 +49,7 @@ def atualizar_configuracao_ia(
 @router.post("/configuracao/testar-chave", response_model=TestarChaveResponse)
 def testar_chave_gemini(
     body: TestarChaveRequest,
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_CONFIGURAR)),
 ):
     """Valida em tempo real se uma chave do Google Gemini é válida e lista os modelos disponíveis."""
     resultado = config_service.test_gemini_key(api_key=body.gemini_api_key)
@@ -57,7 +58,7 @@ def testar_chave_gemini(
 @router.post("/configuracao/testar-ollama", response_model=TestarOllamaResponse)
 def testar_servidor_ollama(
     body: TestarOllamaRequest,
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_CONFIGURAR)),
 ):
     """Testa em tempo real a conectividade com o servidor Ollama informado e lista seus modelos."""
     resultado = config_service.test_ollama_connection(ollama_url=body.ollama_base_url)
@@ -68,7 +69,7 @@ def testar_servidor_ollama(
 @router.get("/provedores", response_model=ProvedoresResponse)
 def listar_provedores_disponiveis(
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Retorna os provedores de IA suportados considerando a configuração específica da empresa."""
     return config_service.get_available_providers(db=db)
@@ -79,7 +80,7 @@ def listar_provedores_disponiveis(
 @router.get("/conversas", response_model=list[AIConversaResumoResponse])
 def listar_conversas(
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Lista todas as conversas do usuário autenticado ordenadas pelas mais recentes."""
     return conversations_service.list_user_conversations(db=db, usuario_id=user.id)
@@ -89,7 +90,7 @@ def listar_conversas(
 def obter_conversa(
     conversa_id: int,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Retorna os dados completos e todo o histórico de mensagens de uma conversa."""
     return conversations_service.get_conversation_or_404(db=db, conversa_id=conversa_id, usuario_id=user.id)
@@ -100,7 +101,7 @@ def renomear_conversa(
     conversa_id: int,
     body: AIConversaUpdate,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Renomeia o título de uma conversa."""
     conversa = conversations_service.rename_conversation(
@@ -127,7 +128,7 @@ def renomear_conversa(
 def excluir_conversa(
     conversa_id: int,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Exclui uma conversa e todas as mensagens associadas a ela."""
     conversations_service.delete_conversation(db=db, conversa_id=conversa_id, usuario_id=user.id)
@@ -140,7 +141,7 @@ def excluir_conversa(
 def chat_assistente(
     body: AIChatRequest,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """
     Envia uma mensagem para o assistente virtual de gestão comercial (Google Gemini ou Ollama com dados em tempo real).
@@ -164,7 +165,7 @@ def chat_assistente(
 def chat_assistente_stream(
     body: AIChatRequest,
     db: Session = Depends(get_tenant_session),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """
     Transmite a resposta do assistente em tempo real via Server-Sent Events (SSE).
@@ -197,7 +198,7 @@ def gerar_insights_vendas(
     provedor: str | None = Query(None, description="Provedor de IA ('gemini' ou 'ollama')"),
     modelo: str | None = Query(None, description="Modelo específico"),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Gera um parecer executivo e conselhos estratégicos com base nos dados reais de vendas e finanças."""
     resultado = service.gerar_insights_vendas(db, provedor=provedor, modelo=modelo)
@@ -209,7 +210,7 @@ def gerar_sugestoes_estoque(
     provedor: str | None = Query(None, description="Provedor de IA ('gemini' ou 'ollama')"),
     modelo: str | None = Query(None, description="Modelo específico"),
     db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(get_current_user),
+    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
 ):
     """Analisa os níveis de estoque e gera recomendações preditivas de compra e reposição."""
     resultado = service.gerar_sugestoes_estoque(db, provedor=provedor, modelo=modelo)

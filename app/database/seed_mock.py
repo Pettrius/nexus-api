@@ -19,11 +19,12 @@ from decimal import Decimal
 from sqlalchemy import create_engine, text
 
 from app.config import settings
+from app.core.permissions import PERMISSOES_VENDEDOR, Permissao
 from app.core.security import hash_password
 from app.database.provisioning import create_catalog_tables, create_tenant_tables
 from app.catalog.models import Tenant
 from app.modules.empresa.models import Empresa
-from app.modules.pessoas.models import Pessoa, Role, Usuario
+from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
 from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
@@ -181,6 +182,7 @@ def run_seed() -> None:
         db_host="localhost",
         db_port=3306,
         db_name="gestao_comercial_tenant_demo",
+        is_platform_admin=True,  # tenant de administração da plataforma
     )
     cat_session.add(tenant)
     cat_session.commit()
@@ -241,9 +243,29 @@ def run_seed() -> None:
 
         # ── 2. Roles, Usuários e Pessoas ──────────────────────────────────────
         print("[4/9] Criando Equipe Comercial, Clientes e Fornecedores...")
-        role_admin = Role(nome="Administrador", descricao="Acesso irrestrito a configurações, financeiro e estoque")
+        role_admin = Role(
+            nome="Administrador",
+            descricao="Acesso irrestrito a configurações, financeiro e estoque",
+            is_admin=True,  # acesso total, sem lista fixa de permissões
+        )
         role_vendedor = Role(nome="Vendedor", descricao="Acesso a vendas, pedidos, clientes e catálogo")
+        role_vendedor.permissoes = [RolePermissao(permissao=p.value) for p in PERMISSOES_VENDEDOR]
         role_financeiro = Role(nome="Financeiro", descricao="Acesso ao módulo financeiro e relatórios")
+        role_financeiro.permissoes = [
+            RolePermissao(permissao=p.value)
+            for p in [
+                Permissao.FINANCEIRO_LER,
+                Permissao.FINANCEIRO_CRIAR,
+                Permissao.FINANCEIRO_EDITAR,
+                Permissao.FINANCEIRO_EXCLUIR,
+                Permissao.FINANCEIRO_CONFIGURAR,
+                Permissao.VENDAS_LER,
+                Permissao.PESSOAS_LER,
+                Permissao.PRODUTOS_LER,
+                Permissao.EMPRESA_LER,
+                Permissao.IA_USAR,
+            ]
+        ]
         db.add_all([role_admin, role_vendedor, role_financeiro])
         db.flush()
 

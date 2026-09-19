@@ -19,7 +19,8 @@ class RoleBase(BaseModel):
 
 
 class RoleCreate(RoleBase):
-    pass
+    # Permissões iniciais do papel; podem ser ajustadas depois pela tela de papéis.
+    permissoes: list[str] = []
 
 
 class RoleUpdate(BaseModel):
@@ -27,9 +28,30 @@ class RoleUpdate(BaseModel):
     descricao: str | None = None
 
 
+class RolePermissoesUpdate(BaseModel):
+    """Substitui por completo o conjunto de permissões de um papel."""
+    permissoes: list[str]
+
+
 class RoleRead(RoleBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    is_admin: bool = False
+    permissoes: list[str] = []
+    total_funcionarios: int = 0
+
+
+# ── Catálogo de permissões (somente leitura, vem do código) ──────────────────
+
+class PermissaoItem(BaseModel):
+    chave: str
+    rotulo: str
+    descricao: str
+
+
+class PermissaoGrupo(BaseModel):
+    grupo: str
+    permissoes: list[PermissaoItem]
 
 
 # ── Pessoa ───────────────────────────────────────────────────────────────────
@@ -245,16 +267,64 @@ class PessoaRead(PessoaBase):
 
 # ── Usuario ──────────────────────────────────────────────────────────────────
 
+SENHA_MIN_CARACTERES = 8
+
+
+def _validar_email_login(v: str) -> str:
+    v_limpo = v.strip().lower()
+    if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", v_limpo):
+        raise ValueError("E-mail de login em formato inválido.")
+    return v_limpo
+
+
+def _validar_senha(v: str) -> str:
+    if len(v) < SENHA_MIN_CARACTERES:
+        raise ValueError(f"A senha deve ter no mínimo {SENHA_MIN_CARACTERES} caracteres.")
+    if v.strip() != v:
+        raise ValueError("A senha não pode começar ou terminar com espaços.")
+    return v
+
+
 class UsuarioCreate(BaseModel):
     pessoa_id: int
     email: str
     senha: str  # em claro na entrada; hasheada antes de salvar
+
+    @field_validator("email")
+    @classmethod
+    def validar_email(cls, v: str) -> str:
+        return _validar_email_login(v)
+
+    @field_validator("senha")
+    @classmethod
+    def validar_senha(cls, v: str) -> str:
+        return _validar_senha(v)
 
 
 class UsuarioUpdate(BaseModel):
     email: str | None = None
     senha: str | None = None
     ativo: bool | None = None
+
+    @field_validator("email")
+    @classmethod
+    def validar_email(cls, v: str | None) -> str | None:
+        return None if v is None else _validar_email_login(v)
+
+    @field_validator("senha")
+    @classmethod
+    def validar_senha(cls, v: str | None) -> str | None:
+        return None if v is None else _validar_senha(v)
+
+
+class UsuarioSenhaReset(BaseModel):
+    """Redefinição de senha feita por um administrador."""
+    nova_senha: str
+
+    @field_validator("nova_senha")
+    @classmethod
+    def validar_nova_senha(cls, v: str) -> str:
+        return _validar_senha(v)
 
 
 class UsuarioRead(BaseModel):
@@ -263,5 +333,6 @@ class UsuarioRead(BaseModel):
     pessoa_id: int
     email: str
     ativo: bool
+    deve_trocar_senha: bool = False
     ultimo_login: datetime | None
     data_cadastro: datetime

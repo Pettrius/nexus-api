@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.tenant import TenantBase
 
@@ -12,6 +12,28 @@ class Role(TenantBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     nome: Mapped[str] = mapped_column(String(50), nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text)
+
+    # Papel administrador: passa em qualquer checagem, inclusive em permissões
+    # criadas no futuro. Não é editável nem removível pela API.
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    permissoes: Mapped[list["RolePermissao"]] = relationship(
+        back_populates="role",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+
+class RolePermissao(TenantBase):
+    """Vínculo papel → permissão. A permissão em si é declarada em app.core.permissions."""
+    __tablename__ = "role_permissoes"
+
+    role_id: Mapped[int] = mapped_column(
+        ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    permissao: Mapped[str] = mapped_column(String(60), primary_key=True)
+
+    role: Mapped["Role"] = relationship(back_populates="permissoes")
 
 
 class Pessoa(TenantBase):
@@ -50,5 +72,10 @@ class Usuario(TenantBase):
     email: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)  # login
     senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Senha definida por um administrador: o usuário é obrigado a trocá-la no
+    # primeiro acesso.
+    deve_trocar_senha: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
     ultimo_login: Mapped[datetime | None] = mapped_column(DateTime)
     data_cadastro: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
