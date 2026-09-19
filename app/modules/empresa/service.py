@@ -28,8 +28,3 @@ def update_empresa(db: Session, empresa: Empresa, data: EmpresaUpdate) -> Empres
     db.commit()
     db.refresh(empresa)
     return empresa
-
-
-def delete_empresa(db: Session, empresa: Empresa) -> None:
-    db.delete(empresa)
-    db.commit()

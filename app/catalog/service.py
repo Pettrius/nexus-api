@@ -12,6 +12,7 @@ from app.catalog.schemas import (
 from app.config import settings
 from app.core.permissions import PAPEIS_PADRAO
 from app.core.security import encrypt_db_password, hash_password
+from app.core.validators import limpar_numeros
 from app.database.tenant import (
     TenantBase,
     get_tenant_engine,
@@ -125,8 +126,8 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         # Empresa
         empresa = Empresa(
             nome=data.nome_empresa,
-            email=str(data.admin_email),
-            telefone=data.telefone,
+            email=str(data.admin_email).strip().lower(),
+            telefone=limpar_numeros(data.telefone) or None,  # mesmo formato do cadastro da empresa
         )
         tenant_session.add(empresa)
 

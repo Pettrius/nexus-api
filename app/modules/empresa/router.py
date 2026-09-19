@@ -46,14 +46,5 @@ def update_empresa(
     return service.update_empresa(db, empresa, body)
 
 
-@router.delete("/", status_code=status.HTTP_204_NO_CONTENT)
-def delete_empresa(
-    db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(require_permission(Permissao.EMPRESA_EDITAR)),
-):
-    """Remove o registro da empresa do tenant logado."""
-    empresa = service.get_empresa(db)
-    if empresa is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Empresa nao cadastrada")
-    service.delete_empresa(db, empresa)
-
+# Não há DELETE: o registro da empresa é único por tenant e a aplicação depende
+# dele. Para encerrar uma empresa, suspenda o tenant no catálogo.

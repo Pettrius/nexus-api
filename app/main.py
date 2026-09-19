@@ -33,6 +33,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     for err in exc.errors():
         loc = " -> ".join([str(x) for x in err.get("loc", []) if str(x) != "body"])
         msg = err.get("msg", "Valor inválido")
+        # ValueError levantado nos validadores chega como "Value error, <mensagem>":
+        # o prefixo do Pydantic não deve aparecer para o usuário.
+        msg = msg.removeprefix("Value error, ")
         errors.append(f"[{loc}]: {msg}" if loc else msg)
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
