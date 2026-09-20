@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.modules.financeiros.schemas import (
     TituloCreate,
     TituloUpdate,
 )
+from app.modules.pessoas.models import Pessoa
 
 # ── FormaPagamento ───────────────────────────────────────────────────────────
 
@@ -97,6 +98,81 @@ def delete_categoria(db: Session, cat: CategoriaFinanceira) -> None:
 
 # ── FinanceiroTitulo ─────────────────────────────────────────────────────────
 
+def _filtro_de_datas(campo: str, data_inicio: date | None, data_fim: date | None):
+    """Monta a condição de período sobre vencimento, pagamento ou os dois."""
+    def entre(coluna):
+        limites = []
+        if data_inicio:
+            limites.append(coluna >= data_inicio)
+        if data_fim:
+            limites.append(coluna <= data_fim)
+        return and_(*limites)
+
+    if campo == "pagamento":
+        return and_(FinanceiroTitulo.data_pagamento.is_not(None), entre(FinanceiroTitulo.data_pagamento))
+    if campo == "qualquer":
+        return or_(
+            entre(FinanceiroTitulo.data_vencimento),
+            and_(FinanceiroTitulo.data_pagamento.is_not(None), entre(FinanceiroTitulo.data_pagamento)),
+        )
+    return entre(FinanceiroTitulo.data_vencimento)
+
+
+def query_titulos(
+    tipo: str | None = None,
+    status: str | None = None,
+    pessoa_id: int | None = None,
+    categoria_id: int | None = None,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
+    data_tipo: str = "vencimento",
+    busca: str | None = None,
+    ordem: str = "vencimento_desc",
+) -> Select:
+    """Consulta dos títulos, já filtrada — quem pagina é o chamador."""
+    consulta = select(FinanceiroTitulo)
+
+    if tipo and tipo != "todos":
+        consulta = consulta.where(FinanceiroTitulo.tipo == tipo)
+
+    if status == "vencido":
+        # Não é um status gravado: é pendente que passou da data.
+        consulta = consulta.where(
+            FinanceiroTitulo.status == "pendente",
+            FinanceiroTitulo.data_vencimento < date.today(),
+        )
+    elif status and status != "todos":
+        consulta = consulta.where(FinanceiroTitulo.status == status)
+
+    if pessoa_id:
+        consulta = consulta.where(FinanceiroTitulo.pessoa_id == pessoa_id)
+    if categoria_id:
+        consulta = consulta.where(FinanceiroTitulo.categoria_id == categoria_id)
+    if data_inicio or data_fim:
+        consulta = consulta.where(_filtro_de_datas(data_tipo, data_inicio, data_fim))
+
+    if busca and busca.strip():
+        termo = busca.strip()
+        curinga = f"%{termo}%"
+        pessoas = select(Pessoa.id).where(Pessoa.nome.ilike(curinga))
+        categorias = select(CategoriaFinanceira.id).where(CategoriaFinanceira.nome.ilike(curinga))
+        condicoes = [
+            FinanceiroTitulo.descricao.ilike(curinga),
+            FinanceiroTitulo.observacoes.ilike(curinga),
+            FinanceiroTitulo.pessoa_id.in_(pessoas),      # a tela busca pelo nome
+            FinanceiroTitulo.categoria_id.in_(categorias),
+        ]
+        if termo.lstrip("#").isdigit():
+            condicoes.append(FinanceiroTitulo.id == int(termo.lstrip("#")))
+        consulta = consulta.where(or_(*condicoes))
+
+    if ordem == "vencimento_asc":
+        return consulta.order_by(FinanceiroTitulo.data_vencimento.asc())
+    if ordem == "id_desc":
+        return consulta.order_by(FinanceiroTitulo.id.desc())
+    return consulta.order_by(FinanceiroTitulo.data_vencimento.desc())
+
+
 def list_titulos(
     db: Session,
     tipo: str | None = None,
@@ -109,38 +185,12 @@ def list_titulos(
     ordem: str = "vencimento_desc",
     skip: int = 0,
     limit: int = 200,
+    data_tipo: str = "vencimento",
 ) -> list[FinanceiroTitulo]:
-    query = select(FinanceiroTitulo)
-
-    if tipo and tipo != "todos":
-        query = query.where(FinanceiroTitulo.tipo == tipo)
-    if status and status != "todos":
-        query = query.where(FinanceiroTitulo.status == status)
-    if pessoa_id:
-        query = query.where(FinanceiroTitulo.pessoa_id == pessoa_id)
-    if categoria_id:
-        query = query.where(FinanceiroTitulo.categoria_id == categoria_id)
-    if data_inicio:
-        query = query.where(FinanceiroTitulo.data_vencimento >= data_inicio)
-    if data_fim:
-        query = query.where(FinanceiroTitulo.data_vencimento <= data_fim)
-    if busca and busca.strip():
-        termo = f"%{busca.strip()}%"
-        query = query.where(
-            or_(
-                FinanceiroTitulo.descricao.ilike(termo),
-                FinanceiroTitulo.observacoes.ilike(termo),
-            )
-        )
-
-    if ordem == "vencimento_asc":
-        query = query.order_by(FinanceiroTitulo.data_vencimento.asc())
-    elif ordem == "id_desc":
-        query = query.order_by(FinanceiroTitulo.id.desc())
-    else:  # default: vencimento_desc
-        query = query.order_by(FinanceiroTitulo.data_vencimento.desc())
-
-    return list(db.scalars(query.offset(skip).limit(limit)).all())
+    consulta = query_titulos(
+        tipo, status, pessoa_id, categoria_id, data_inicio, data_fim, data_tipo, busca, ordem,
+    )
+    return list(db.scalars(consulta.offset(skip).limit(limit)).all())
 
 
 def get_titulo(db: Session, titulo_id: int) -> FinanceiroTitulo | None:

@@ -107,6 +107,10 @@ class TituloRead(TituloBase):
     data_pagamento: date | None
     status: str
     data_criacao: datetime
+    # Resolvidos no banco: a tela não precisa carregar todas as pessoas e
+    # categorias para montar a listagem.
+    pessoa_nome: str | None = None
+    categoria_nome: str | None = None
 
 
 # ── Resumo financeiro (KPIs) ─────────────────────────────────────────────────

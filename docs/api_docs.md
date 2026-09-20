@@ -99,12 +99,34 @@ Atualização parcial dos dados da empresa do tenant logado (sem necessidade de 
 ---
 
 
+## 📄 Paginação das listagens
+
+Todas as listagens aceitam `skip` e `limit` e devolvem, no cabeçalho
+`X-Total-Count`, quantos registros o filtro encontrou ao todo — é esse número
+que as telas usam para desenhar o paginador. O cabeçalho é exposto via CORS.
+
+```http
+GET /pessoas?skip=20&limit=10&busca=ana
+X-Total-Count: 137
+```
+
+O filtro `busca` procura em vários campos de uma vez:
+
+| Listagem | `busca` cobre |
+| --- | --- |
+| `/pessoas` | nome, e-mail, cidade, bairro, CPF/CNPJ e telefone (com ou sem máscara) |
+| `/produtos` | nome, SKU e código de barras |
+| `/vendas` | número da venda, nome do cliente, status e observações |
+| `/titulos` | descrição, observações, nome da pessoa, nome da categoria e `#id` |
+
+---
+
 ## 👥 4. Módulo: Pessoas, Roles e Usuários
 
 ### 🔹 Pessoas (`/pessoas`)
 Gerencia Clientes, Fornecedores e Colaboradores.
 
-* **`GET /pessoas?skip=0&limit=50`**: Lista pessoas cadastradas.
+* **`GET /pessoas?skip=0&limit=50&busca=ana`**: Lista pessoas cadastradas.
 * **`POST /pessoas`**: Cadastra nova pessoa.
   ```json
   {
@@ -153,7 +175,7 @@ Gerencia Clientes, Fornecedores e Colaboradores.
 ## 📦 5. Módulo: Produtos & Estoque (`/produtos`)
 
 ### 🔹 Catálogo de Produtos (`/produtos`)
-* **`GET /produtos?skip=0&limit=50&fornecedor_id=1`**: Lista produtos e seus saldos em estoque (com filtro opcional por `fornecedor_id`).
+* **`GET /produtos?skip=0&limit=50&fornecedor_id=1&busca=caneta`**: Lista produtos e seus saldos em estoque (filtros opcionais por `fornecedor_id` e `busca`).
 * **`GET /produtos/fornecedor/{fornecedor_id}`**: Lista todos os produtos associados a um fornecedor específico (seja como fornecedor principal ou vinculado na tabela de cotações).
 * **`POST /produtos`**:
   ```json
@@ -239,7 +261,7 @@ Emite uma nova venda com múltiplos itens e pagamentos (atualiza o estoque e ger
 ---
 
 ### 🔹 Outras Rotas de Venda
-* **`GET /vendas?skip=0&limit=50`**: Lista historico de vendas.
+* **`GET /vendas?skip=0&limit=50`**: Lista historico de vendas. Filtros: `cliente_id`, `status`, `busca`, `data_inicio` e `data_fim`. Cada venda já vem com `cliente_nome` e `vendedor_nome`.
 * **`GET /vendas/{id}`**: Detalhes da venda.
 * **`GET /vendas/{id}/itens`**: Lista apenas os itens pertencentes a esta venda.
 * **`GET /vendas/{id}/pagamentos`**: Lista as parcelas/pagamentos da venda.
@@ -250,7 +272,8 @@ Emite uma nova venda com múltiplos itens e pagamentos (atualiza o estoque e ger
 ## 💰 7. Módulo: Financeiro
 
 ### 🔹 Títulos (Contas a Pagar / Contas a Receber) (`/titulos`)
-* **`GET /titulos?skip=0&limit=50`**: Lista todos os títulos financeiros.
+* **`GET /titulos?skip=0&limit=50`**: Lista todos os títulos financeiros. Filtros: `tipo`, `status` (incluindo `vencido`, que é pendente fora do prazo), `pessoa_id`, `categoria_id`, `data_inicio`, `data_fim`, `data_tipo` (`vencimento`, `pagamento` ou `qualquer`), `busca` e `ordem`. Cada título já vem com `pessoa_nome` e `categoria_nome`.
+* Títulos gerados por uma venda (`venda_id` preenchido) não aceitam alteração de valor, vencimento ou forma de pagamento, nem exclusão: esses dados pertencem à venda.
 * **`POST /titulos`**:
   ```json
   {

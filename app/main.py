@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 
 from app.catalog.router import router as tenants_router
+from app.core.paginacao import CABECALHO_TOTAL
 from app.modules.ai.router import router as ai_router
 from app.modules.auth.router import router as auth_router
 from app.modules.empresa.router import router as empresa_router
@@ -22,6 +23,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Sem isto o navegador esconde o total de registros das listagens paginadas.
+    expose_headers=[CABECALHO_TOTAL],
 )
 
 

@@ -23,6 +23,7 @@ from app.database.tenant import (
     get_tenant_engine,
     get_tenant_sessionmaker,
 )
+from app.database.versionamento import marcar_tenant_como_atual
 from app.modules.auth import service as auth_service
 from app.modules.empresa.models import Empresa
 from app.modules.financeiros.models import CategoriaFinanceira, FormaPagamento
@@ -116,7 +117,11 @@ def _semear_banco_do_tenant(tenant: Tenant, data: TenantProvisionRequest) -> tup
 
     Devolve (usuario_admin_id, role_admin_id) para a emissão dos tokens.
     """
-    TenantBase.metadata.create_all(bind=get_tenant_engine(tenant))
+    engine = get_tenant_engine(tenant)
+    TenantBase.metadata.create_all(bind=engine)
+    # O banco nasce no formato mais novo: marcá-lo evita que o próximo
+    # `alembic upgrade` tente criar tudo de novo.
+    marcar_tenant_como_atual(engine)
 
     tenant_session = get_tenant_sessionmaker(tenant)()
     try:

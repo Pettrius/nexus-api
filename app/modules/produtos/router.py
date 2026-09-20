@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.paginacao import pagina
 from app.core.permissions import Permissao
 from app.modules.produtos import service
 from app.modules.produtos.schemas import (
@@ -21,13 +22,16 @@ router = APIRouter(tags=["Produtos"])
 
 @router.get("/produtos", response_model=list[ProdutoRead])
 def list_produtos(
+    resposta: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     fornecedor_id: int | None = Query(None, description="Filtrar por ID do fornecedor"),
+    busca: str | None = Query(None, description="Nome, SKU ou código de barras"),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(require_permission(Permissao.PRODUTOS_LER)),
 ):
-    return service.list_produtos(db, skip=skip, limit=limit, fornecedor_id=fornecedor_id)
+    """O total de registros filtrados vai no cabeçalho X-Total-Count."""
+    return pagina(db, service.query_produtos(fornecedor_id, busca), resposta, skip, limit)
 
 
 @router.get("/produtos/fornecedor/{fornecedor_id}", response_model=list[ProdutoRead])

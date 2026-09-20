@@ -1,15 +1,53 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.financeiros.models import FinanceiroTitulo, FormaPagamento
+from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import MovimentacaoEstoque, Produto
 from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
 from app.modules.vendas.schemas import VendaCreate, VendaUpdate
+
+
+def query_vendas(
+    cliente_id: int | None = None,
+    status: str | None = None,
+    busca: str | None = None,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
+) -> Select:
+    """Consulta das vendas, já filtrada — quem pagina é o chamador."""
+    consulta = select(Venda).order_by(Venda.data_venda.desc())
+
+    if cliente_id is not None:
+        consulta = consulta.where(Venda.cliente_id == cliente_id)
+    if status and status != "todos":
+        consulta = consulta.where(Venda.status == status)
+    if data_inicio:
+        consulta = consulta.where(Venda.data_venda >= datetime.combine(data_inicio, time.min))
+    if data_fim:
+        consulta = consulta.where(Venda.data_venda <= datetime.combine(data_fim, time.max))
+
+    if busca and busca.strip():
+        termo = busca.strip()
+        curinga = f"%{termo}%"
+        clientes = select(Pessoa.id).where(Pessoa.nome.ilike(curinga))
+        condicoes = [
+            Venda.observacoes.ilike(curinga),
+            Venda.status.ilike(curinga),
+            Venda.cliente_id.in_(clientes),  # a tela busca pelo nome do cliente
+        ]
+        if termo.lstrip("#").isdigit():
+            numero = int(termo.lstrip("#"))
+            condicoes.append(Venda.numero_venda == numero)
+            condicoes.append(Venda.id == numero)
+        consulta = consulta.where(or_(*condicoes))
+
+    return consulta
 
 
 def list_vendas(
@@ -18,13 +56,12 @@ def list_vendas(
     limit: int = 50,
     cliente_id: int | None = None,
     status: str | None = None,
+    busca: str | None = None,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
 ) -> list[Venda]:
-    query = select(Venda).order_by(Venda.data_venda.desc())
-    if cliente_id is not None:
-        query = query.where(Venda.cliente_id == cliente_id)
-    if status and status != "todos":
-        query = query.where(Venda.status == status)
-    return list(db.scalars(query.offset(skip).limit(limit)).all())
+    consulta = query_vendas(cliente_id, status, busca, data_inicio, data_fim)
+    return list(db.scalars(consulta.offset(skip).limit(limit)).all())
 
 
 def get_venda(db: Session, venda_id: int) -> Venda | None:

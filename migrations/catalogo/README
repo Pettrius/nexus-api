@@ -1,0 +1,3 @@
+Revisoes do banco de catalogo (tabela tenants).
+Use: alembic -c alembic-catalogo.ini upgrade head
+Detalhes e exemplos no README.md do projeto, secao 'Migracoes de Banco (Alembic)'.

@@ -5,6 +5,7 @@ dados iniciais. Não tinha teste nenhum, e uma falha aqui só aparece quando
 alguém tenta cadastrar uma empresa.
 """
 import pytest
+from sqlalchemy import text
 
 from app.catalog import service as catalog_service
 from app.catalog.models import Tenant
@@ -196,3 +197,19 @@ def test_falha_ao_semear_desfaz_tenant_e_banco(catalog_db, monkeypatch):
 
     assert catalog_db.query(Tenant).count() == 0
     assert removidos == ["nexus_tenant_meio_criada"]
+
+
+# ── Versionamento do banco ───────────────────────────────────────────────────
+
+def test_banco_novo_nasce_marcado_na_revisao_atual(provisionar, db):
+    """Sem a marca, o primeiro `alembic upgrade` tentaria recriar tudo."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from app.database.versionamento import INI_TENANT
+
+    provisionar()
+
+    gravada = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    head = ScriptDirectory.from_config(Config(str(INI_TENANT))).get_current_head()
+    assert gravada == head

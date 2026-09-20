@@ -2,9 +2,10 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, Numeric, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.tenant import TenantBase
+from app.modules.pessoas.models import Pessoa
 
 
 class Venda(TenantBase):
@@ -34,6 +35,23 @@ class Venda(TenantBase):
     )
     observacoes: Mapped[str | None] = mapped_column(Text)
     data_venda: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+    # selectin: uma consulta extra por página, em vez de uma por linha. Só
+    # leitura — cliente e vendedor continuam sendo gravados pelo id.
+    cliente: Mapped[Pessoa | None] = relationship(
+        foreign_keys=[cliente_id], lazy="selectin", viewonly=True,
+    )
+    vendedor: Mapped[Pessoa | None] = relationship(
+        foreign_keys=[vendedor_id], lazy="selectin", viewonly=True,
+    )
+
+    @property
+    def cliente_nome(self) -> str | None:
+        return self.cliente.nome if self.cliente else None
+
+    @property
+    def vendedor_nome(self) -> str | None:
+        return self.vendedor.nome if self.vendedor else None
 
 
 class VendaPagamento(TenantBase):

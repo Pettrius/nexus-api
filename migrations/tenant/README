@@ -1,0 +1,3 @@
+Revisoes dos bancos de empresa (um banco por tenant).
+Use a configuracao padrao: alembic upgrade head
+Detalhes e exemplos no README.md do projeto, secao 'Migracoes de Banco (Alembic)'.

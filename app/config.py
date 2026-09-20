@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     TENANT_POOL_SIZE: int = 3
     TENANT_MAX_OVERFLOW: int = 2
 
+    # Quantas empresas ficam com engine viva ao mesmo tempo. Cada uma segura um
+    # pool, então o teto de conexões é este número x (POOL_SIZE + MAX_OVERFLOW).
+    TENANT_ENGINE_CACHE_MAX: int = 25
+
     # Descriptografia de credencial dedicada de tenant
     FERNET_KEY: str | None = None
 

@@ -9,6 +9,7 @@ Backend RESTful para a plataforma de **Gestão Comercial IntelliData**, desenvol
 - [Passo a Passo de Instalação](#-passo-a-passo-de-instalação-e-execução)
 - [Dados de Acesso Padrão (Ambiente Demo)](#-dados-de-acesso-padrão-ambiente-demo)
 - [Como Testar a API](#-como-testar-a-api)
+- [Migrações de Banco (Alembic)](#-migrações-de-banco-alembic)
 - [Inteligência Artificial (Ollama Local)](#-inteligência-artificial-ollama-local)
 - [Estrutura do Projeto](#-estrutura-do-projeto)
 
@@ -122,6 +123,51 @@ A API possui um agente de IA especializado que combina **Google Gemini (Nuvem)**
 
 ---
 
+## 🗃️ Migrações de Banco (Alembic)
+
+Cada empresa tem o seu próprio banco, e todos precisam receber a mesma mudança
+de schema. O Alembic está configurado em duas frentes, cada uma com o seu
+histórico de revisões:
+
+| Config | Bancos | Revisões em |
+| --- | --- | --- |
+| `alembic.ini` (padrão) | um por empresa, lidos do catálogo | `migrations/tenant/versions/` |
+| `alembic-catalogo.ini` | o catálogo (tabela `tenants`) | `migrations/catalogo/versions/` |
+
+**Aplicar as migrações pendentes em todas as empresas:**
+```bash
+alembic upgrade head
+```
+
+**Trabalhar em uma empresa só** (útil para testar antes de rodar em todas):
+```bash
+alembic -x tenant=demo upgrade head
+alembic -x tenant=demo current
+```
+
+**Criar uma revisão nova** depois de alterar um model. O autogenerate precisa
+comparar com um banco que esteja na revisão atual — use uma empresa qualquer:
+```bash
+alembic -x tenant=demo revision --autogenerate -m "descrição da mudança"
+```
+Sempre leia o arquivo gerado antes de aplicar: o autogenerate acerta colunas e
+índices, mas não sabe migrar dados.
+
+**Catálogo:**
+```bash
+alembic -c alembic-catalogo.ini upgrade head
+```
+
+**Banco avulso** (fora do catálogo), por URL:
+```bash
+alembic -x url=mysql+pymysql://usuario:senha@localhost/nome_do_banco upgrade head
+```
+
+> Bancos criados pelo sistema (auto-cadastro e seed) já nascem marcados na
+> revisão mais nova — não é preciso rodar `upgrade` neles.
+
+---
+
 ## 📂 Estrutura do Projeto
 
 ```text
@@ -130,6 +176,7 @@ nexus-api/
 │   ├── api_docs.md      # Documentação técnica completa da API
 │   ├── manual_do_sistema.md # Manual de regras funcionais e de negócio
 │   └── insomnia_gestao_comercial.json # Coleção do Insomnia pronta para teste
+├── migrations/          # Migrações Alembic (tenant/ e catalogo/)
 ├── app/
 │   ├── catalog/         # Gerenciamento de Tenants no Banco de Catálogo
 │   ├── core/            # Segurança (JWT, Bcrypt, Criptografia) e Dependências
@@ -143,6 +190,8 @@ nexus-api/
 │   │   ├── produtos/    # Produtos, Fornecedores e Movimentações de Estoque
 │   │   └── vendas/      # Emissão e Gestão de Ordens de Venda
 │   └── main.py          # Ponto de entrada da aplicação FastAPI
+├── alembic.ini          # Migrações dos bancos de empresa
+├── alembic-catalogo.ini # Migrações do banco de catálogo
 ├── requirements.txt     # Dependências Python do projeto
 └── README.md            # Este arquivo de instruções
 ```

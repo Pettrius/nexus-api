@@ -1,10 +1,11 @@
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import authz
 from app.core.permissions import permissao_valida
 from app.core.security import hash_password
+from app.core.validators import limpar_numeros
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.pessoas.schemas import (
     PessoaCreate,
@@ -168,8 +169,31 @@ def _garantir_nao_e_ultimo_admin(db: Session, pessoa: Pessoa, acao: str) -> None
         )
 
 
-def list_pessoas(db: Session, skip: int = 0, limit: int = 50) -> list[Pessoa]:
-    return list(db.scalars(select(Pessoa).order_by(Pessoa.nome.asc()).offset(skip).limit(limit)).all())
+def query_pessoas(busca: str | None = None) -> Select:
+    """Consulta das pessoas, já filtrada — quem pagina é o chamador."""
+    consulta = select(Pessoa).order_by(Pessoa.nome.asc())
+
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        condicoes = [
+            Pessoa.nome.ilike(termo),
+            Pessoa.email.ilike(termo),
+            Pessoa.cidade.ilike(termo),
+            Pessoa.bairro.ilike(termo),
+        ]
+        # CPF/CNPJ e telefone são gravados só com dígitos: quem digita com
+        # máscara precisa achar assim mesmo.
+        digitos = limpar_numeros(busca)
+        if digitos:
+            condicoes.append(Pessoa.cpf_cnpj.like(f"%{digitos}%"))
+            condicoes.append(Pessoa.telefone.like(f"%{digitos}%"))
+        consulta = consulta.where(or_(*condicoes))
+
+    return consulta
+
+
+def list_pessoas(db: Session, skip: int = 0, limit: int = 50, busca: str | None = None) -> list[Pessoa]:
+    return list(db.scalars(query_pessoas(busca).offset(skip).limit(limit)).all())
 
 
 def get_pessoa(db: Session, pessoa_id: int) -> Pessoa | None:

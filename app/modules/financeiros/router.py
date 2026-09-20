@@ -1,9 +1,10 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.paginacao import pagina
 from app.core.permissions import Permissao
 from app.modules.financeiros import service
 from app.modules.financeiros.schemas import (
@@ -138,32 +139,34 @@ def delete_categoria(
 
 @router.get("/titulos", response_model=list[TituloRead])
 def list_titulos(
+    resposta: Response,
     tipo: str | None = Query(None, description="Filtrar por 'receita', 'despesa' ou 'todos'"),
-    status: str | None = Query(None, description="Filtrar por 'pendente', 'pago', 'cancelado' ou 'todos'"),
+    status: str | None = Query(None, description="Filtrar por 'pendente', 'pago', 'cancelado', 'vencido' ou 'todos'"),
     pessoa_id: int | None = Query(None, description="Filtrar por pessoa/cliente/fornecedor específico"),
     categoria_id: int | None = Query(None, description="Filtrar por categoria financeira"),
     data_inicio: date | None = Query(None, description="Data de vencimento inicial (YYYY-MM-DD)"),
     data_fim: date | None = Query(None, description="Data de vencimento final (YYYY-MM-DD)"),
-    busca: str | None = Query(None, description="Busca textual por descrição ou observações"),
+    data_tipo: str = Query("vencimento", description="Qual data o período filtra: 'vencimento', 'pagamento' ou 'qualquer'"),
+    busca: str | None = Query(None, description="Descrição, observações, pessoa, categoria ou #id"),
     ordem: str = Query("vencimento_desc", description="Ordenação: 'vencimento_desc', 'vencimento_asc', 'id_desc'"),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
 ):
-    return service.list_titulos(
-        db=db,
+    """O total de registros filtrados vai no cabeçalho X-Total-Count."""
+    consulta = service.query_titulos(
         tipo=tipo,
         status=status,
         pessoa_id=pessoa_id,
         categoria_id=categoria_id,
         data_inicio=data_inicio,
         data_fim=data_fim,
+        data_tipo=data_tipo,
         busca=busca,
         ordem=ordem,
-        skip=skip,
-        limit=limit,
     )
+    return pagina(db, consulta, resposta, skip, limit)
 
 
 @router.get("/titulos/resumo", response_model=ResumoFinanceiro)

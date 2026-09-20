@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.authz import AcessoUsuario
 from app.core.deps import CurrentUser, get_current_access, get_tenant_session, require_permission
+from app.core.paginacao import pagina
 from app.core.permissions import Permissao
 from app.modules.vendas import service
 from app.modules.vendas.schemas import (
@@ -19,14 +22,20 @@ router = APIRouter(prefix="/vendas", tags=["Vendas"])
 @router.get("", response_model=list[VendaRead], include_in_schema=False)
 @router.get("/", response_model=list[VendaRead])
 def list_vendas(
+    resposta: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     cliente_id: int | None = Query(None, description="Filtrar as vendas de um cliente específico"),
     status: str | None = Query(None, description="Filtrar por 'prospecto', 'concluida', 'cancelada' ou 'todos'"),
+    busca: str | None = Query(None, description="Número da venda, nome do cliente, status ou observações"),
+    data_inicio: date | None = Query(None, description="Data da venda inicial (YYYY-MM-DD)"),
+    data_fim: date | None = Query(None, description="Data da venda final (YYYY-MM-DD)"),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
-    return service.list_vendas(db, skip=skip, limit=limit, cliente_id=cliente_id, status=status)
+    """O total de registros filtrados vai no cabeçalho X-Total-Count."""
+    consulta = service.query_vendas(cliente_id, status, busca, data_inicio, data_fim)
+    return pagina(db, consulta, resposta, skip, limit)
 
 
 @router.get("/{venda_id}", response_model=VendaRead)

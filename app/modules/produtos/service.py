@@ -1,5 +1,5 @@
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
@@ -12,17 +12,42 @@ from app.modules.produtos.schemas import (
 
 # ── Produto ──────────────────────────────────────────────────────────────────
 
-def list_produtos(db: Session, skip: int = 0, limit: int = 50, fornecedor_id: int | None = None) -> list[Produto]:
-    query = select(Produto)
+def query_produtos(fornecedor_id: int | None = None, busca: str | None = None) -> Select:
+    """Consulta dos produtos, já filtrada — quem pagina é o chamador."""
+    consulta = select(Produto).order_by(Produto.id.asc())
+
     if fornecedor_id is not None:
-        subquery = select(ProdutoFornecedor.produto_id).where(ProdutoFornecedor.fornecedor_id == fornecedor_id)
-        query = query.where(
+        do_fornecedor = select(ProdutoFornecedor.produto_id).where(
+            ProdutoFornecedor.fornecedor_id == fornecedor_id
+        )
+        consulta = consulta.where(
             or_(
                 Produto.fornecedor_id == fornecedor_id,
-                Produto.id.in_(subquery)
+                Produto.id.in_(do_fornecedor),
             )
         )
-    return list(db.scalars(query.offset(skip).limit(limit)).all())
+
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        consulta = consulta.where(
+            or_(
+                Produto.nome.ilike(termo),
+                Produto.sku.ilike(termo),
+                Produto.codigo_barras.ilike(termo),
+            )
+        )
+
+    return consulta
+
+
+def list_produtos(
+    db: Session,
+    skip: int = 0,
+    limit: int = 50,
+    fornecedor_id: int | None = None,
+    busca: str | None = None,
+) -> list[Produto]:
+    return list(db.scalars(query_produtos(fornecedor_id, busca).offset(skip).limit(limit)).all())
 
 
 def list_produtos_por_fornecedor(db: Session, fornecedor_id: int, skip: int = 0, limit: int = 50) -> list[Produto]:

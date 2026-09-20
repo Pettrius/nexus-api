@@ -6,11 +6,13 @@ from app.catalog.models import Tenant  # noqa: F401 – garante que o model seja
 from app.database.catalog import CatalogBase
 from app.database.catalog import engine as catalog_engine
 from app.database.tenant import TenantBase, get_tenant_engine
+from app.database.versionamento import marcar_catalogo_como_atual, marcar_tenant_como_atual
 
 
 def create_catalog_tables() -> None:
     """Cria todas as tabelas do banco de catálogo (tenants, etc.)."""
     CatalogBase.metadata.create_all(bind=catalog_engine)
+    marcar_catalogo_como_atual(catalog_engine)
 
 
 def create_tenant_tables(tenant: Tenant) -> None:
@@ -23,3 +25,4 @@ def create_tenant_tables(tenant: Tenant) -> None:
 
     engine: Engine = get_tenant_engine(tenant)
     TenantBase.metadata.create_all(bind=engine)
+    marcar_tenant_como_atual(engine)

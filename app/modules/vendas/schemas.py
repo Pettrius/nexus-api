@@ -79,3 +79,7 @@ class VendaRead(BaseModel):
     status: str
     observacoes: str | None
     data_venda: datetime
+    # Resolvidos no banco: a tela não precisa carregar todas as pessoas para
+    # descobrir quem comprou.
+    cliente_nome: str | None = None
+    vendedor_nome: str | None = None
