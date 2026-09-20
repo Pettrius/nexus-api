@@ -17,10 +17,12 @@ router = APIRouter(prefix="/vendas", tags=["Vendas"])
 def list_vendas(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    cliente_id: int | None = Query(None, description="Filtrar as vendas de um cliente específico"),
+    status: str | None = Query(None, description="Filtrar por 'prospecto', 'concluida', 'cancelada' ou 'todos'"),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(require_permission(Permissao.VENDAS_LER)),
 ):
-    return service.list_vendas(db, skip, limit)
+    return service.list_vendas(db, skip=skip, limit=limit, cliente_id=cliente_id, status=status)
 
 
 @router.get("/{venda_id}", response_model=VendaRead)

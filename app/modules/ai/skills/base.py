@@ -14,9 +14,17 @@ class SkillDefinition:
     func: Callable[..., Any]
     # Permissão exigida para usar a skill. A IA consulta o banco direto, então
     # sem isso ela contornaria o bloqueio que o usuário tem nas telas.
+    # Aceita uma permissão ou várias (skills que cruzam módulos exigem todas).
     # None = liberada para qualquer usuário do assistente (ex.: manuais).
-    permissao: Permissao | None = None
+    permissao: Permissao | tuple[Permissao, ...] | None = None
     requires_db: bool = True
+
+    def permissoes_exigidas(self) -> tuple[Permissao, ...]:
+        if self.permissao is None:
+            return ()
+        if isinstance(self.permissao, tuple):
+            return self.permissao
+        return (self.permissao,)
 
     def to_gemini_declaration(self) -> dict[str, Any]:
         """Converte a skill para a declaração no formato Google Gemini."""
@@ -50,7 +58,7 @@ def skill(
     name: str,
     description: str,
     parameters: dict[str, Any],
-    permissao: Permissao | None,
+    permissao: Permissao | tuple[Permissao, ...] | None,
     requires_db: bool = True,
 ):
     """Decorador para registrar uma função Python como uma Skill do Agente de IA.

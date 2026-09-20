@@ -8,5 +8,8 @@ import app.modules.ai.skills.vendas
 import app.modules.ai.skills.financeiro
 import app.modules.ai.skills.pessoas
 import app.modules.ai.skills.knowledge
+import app.modules.ai.skills.analise
+import app.modules.ai.skills.analise_clientes
+import app.modules.ai.skills.analise_financeira
 
 __all__ = ["SkillDefinition", "skill", "SkillRegistry", "skill_registry"]

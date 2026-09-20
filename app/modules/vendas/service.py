@@ -12,10 +12,19 @@ from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
 from app.modules.vendas.schemas import VendaCreate, VendaUpdate
 
 
-def list_vendas(db: Session, skip: int = 0, limit: int = 50) -> list[Venda]:
-    return list(db.scalars(
-        select(Venda).order_by(Venda.data_venda.desc()).offset(skip).limit(limit)
-    ).all())
+def list_vendas(
+    db: Session,
+    skip: int = 0,
+    limit: int = 50,
+    cliente_id: int | None = None,
+    status: str | None = None,
+) -> list[Venda]:
+    query = select(Venda).order_by(Venda.data_venda.desc())
+    if cliente_id is not None:
+        query = query.where(Venda.cliente_id == cliente_id)
+    if status and status != "todos":
+        query = query.where(Venda.status == status)
+    return list(db.scalars(query.offset(skip).limit(limit)).all())
 
 
 def get_venda(db: Session, venda_id: int) -> Venda | None:

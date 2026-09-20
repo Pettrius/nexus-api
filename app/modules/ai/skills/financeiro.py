@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
+from app.modules.ai.skills.periodo import parametros_periodo, resolver_periodo
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
 from app.modules.pessoas.models import Pessoa
 
@@ -101,13 +102,26 @@ def consultar_titulos_financeiros(
 @skill(
     name="obter_kpis_financeiros",
     permissao=Permissao.FINANCEIRO_LER,
-    description="Calcula o balanço e a saúde financeira geral da empresa (total a receber, total a pagar, saldo previsto e títulos vencidos).",
+    description=(
+        "Balanço financeiro da empresa: total a receber e a pagar em aberto, saldo previsto e títulos vencidos. "
+        "O período informado recorta o que já foi liquidado (recebido e pago); o que está em aberto é sempre a posição atual."
+    ),
     parameters={
         "type": "object",
-        "properties": {},
+        "properties": parametros_periodo("Recorta o realizado pela data de pagamento."),
     },
 )
-def obter_kpis_financeiros(db: Session) -> dict:
+def obter_kpis_financeiros(
+    db: Session,
+    periodo: str | None = None,
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+) -> dict:
+    try:
+        janela = resolver_periodo(periodo, data_inicio, data_fim, padrao="tudo")
+    except ValueError as erro:
+        return {"erro": str(erro)}
+
     receitas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
             FinanceiroTitulo.tipo == "receita",
@@ -122,15 +136,17 @@ def obter_kpis_financeiros(db: Session) -> dict:
         )
     ) or Decimal("0")
 
+    filtros_liquidacao = janela.filtros(FinanceiroTitulo.data_pagamento)
+
     receitas_pagas = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pago"
+            FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pago", *filtros_liquidacao
         )
     ) or Decimal("0")
 
     despesas_pagas = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status == "pago"
+            FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status == "pago", *filtros_liquidacao
         )
     ) or Decimal("0")
 
@@ -139,14 +155,17 @@ def obter_kpis_financeiros(db: Session) -> dict:
     ) or 0
 
     saldo_realizado = receitas_pagas - despesas_pagas
-    saldo_projetado = (receitas_pagas + receitas_pendentes) - (despesas_pagas + despesas_pendentes)
+    # Projeção olha só o que está em aberto: somar o realizado do período
+    # misturaria recortes diferentes no mesmo número.
+    saldo_projetado = receitas_pendentes - despesas_pendentes
 
     return {
+        "periodo_do_realizado": janela.rotulo,
         "contas_a_receber_pendentes": float(receitas_pendentes),
         "contas_a_pagar_pendentes": float(despesas_pendentes),
         "total_receitas_liquidadas": float(receitas_pagas),
         "total_despesas_liquidadas": float(despesas_pagas),
-        "saldo_em_caixa_realizado": float(saldo_realizado),
-        "saldo_projetado_futuro": float(saldo_projetado),
+        "saldo_realizado_no_periodo": float(saldo_realizado),
+        "saldo_projetado_das_pendencias": float(saldo_projetado),
         "quantidade_titulos_vencidos": total_titulos_vencidos,
     }

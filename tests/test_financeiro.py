@@ -204,3 +204,34 @@ def test_trocar_desconto_de_percentual_para_reais_na_edicao(db, catalogo):
     ))
     assert atualizada.valor_com_desconto == Decimal("79.99")
     assert atualizada.desconto_valor == Decimal("20")
+
+
+# ── Filtro de vendas por cliente (visão do cliente em Pessoas) ───────────────
+
+def test_listar_vendas_filtrando_por_cliente(db, catalogo):
+    from app.modules.pessoas.models import Pessoa
+    db.add_all([Pessoa(id=10, nome="Cliente A", is_cliente=True),
+                Pessoa(id=11, nome="Cliente B", is_cliente=True)])
+    db.commit()
+
+    item = [{"produto_id": 1, "quantidade": 1, "preco_unitario": Decimal("100")}]
+    vendas_service.create_venda(db, VendaCreate(cliente_id=10, itens=item, pagamentos=[], status="prospecto"))
+    vendas_service.create_venda(db, VendaCreate(cliente_id=10, itens=item, pagamentos=[], status="prospecto"))
+    vendas_service.create_venda(db, VendaCreate(cliente_id=11, itens=item, pagamentos=[], status="prospecto"))
+
+    do_cliente_a = vendas_service.list_vendas(db, cliente_id=10)
+    assert len(do_cliente_a) == 2
+    assert all(v.cliente_id == 10 for v in do_cliente_a)
+    assert len(vendas_service.list_vendas(db)) == 3
+
+
+def test_listar_vendas_filtrando_por_status(db, catalogo):
+    item = [{"produto_id": 1, "quantidade": 1, "preco_unitario": Decimal("100")}]
+    vendas_service.create_venda(db, VendaCreate(itens=item, pagamentos=[], status="prospecto"))
+    vendas_service.create_venda(db, VendaCreate(
+        itens=item, status="concluida",
+        pagamentos=[{"forma_pagamento_id": catalogo["dinheiro"].id, "valor": Decimal("100")}],
+    ))
+
+    assert len(vendas_service.list_vendas(db, status="concluida")) == 1
+    assert len(vendas_service.list_vendas(db, status="todos")) == 2

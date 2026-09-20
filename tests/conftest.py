@@ -15,6 +15,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+# Registra TODOS os models do tenant antes de criar as tabelas — sem isto, o
+# schema do teste depende de quais módulos já foram importados, e rodar um
+# arquivo de teste isolado falha com "no such table".
+import app.database.registry  # noqa: F401
 from app.core.authz import invalidar_tudo
 from app.core.permissions import PAPEIS_PADRAO
 from app.core.security import hash_password

@@ -25,7 +25,10 @@ class SkillRegistry:
 
     def permitidas(self, acesso: AcessoUsuario) -> list[SkillDefinition]:
         """Skills que o usuário pode usar, conforme o papel dele."""
-        return [s for s in self._skills.values() if s.permissao is None or acesso.pode(s.permissao)]
+        return [
+            s for s in self._skills.values()
+            if all(acesso.pode(p) for p in s.permissoes_exigidas())
+        ]
 
     def get_gemini_tools_payload(self, acesso: AcessoUsuario) -> list[dict[str, Any]]:
         """Bloco `tools` da API Gemini, só com as skills permitidas ao usuário.
@@ -56,9 +59,12 @@ class SkillRegistry:
 
         # Segunda barreira: o modelo pode alucinar o nome de uma skill que não
         # recebeu. A permissão é checada de novo na execução.
-        if skill_def.permissao is not None and not acesso.pode(skill_def.permissao):
-            rotulo = CATALOGO[skill_def.permissao].rotulo
-            logger.warning(f"Skill '{name}' bloqueada: usuário sem a permissão '{skill_def.permissao.value}'.")
+        faltantes = [p for p in skill_def.permissoes_exigidas() if not acesso.pode(p)]
+        if faltantes:
+            rotulo = ", ".join(CATALOGO[p].rotulo for p in faltantes)
+            logger.warning(
+                f"Skill '{name}' bloqueada: usuário sem {[p.value for p in faltantes]}."
+            )
             return {
                 "erro": (
                     f"O perfil de acesso deste usuário não inclui '{rotulo}'. "

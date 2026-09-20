@@ -7,6 +7,14 @@ Este documento descreve cada tela do menu lateral do IntelliData: para que serve
 ## Assistente IA
 * **Para que serve:** conversar com o IntelliData AI, que consulta os dados reais da empresa (vendas, estoque, clientes, financeiro) e o manual do sistema.
 * **O que dá para fazer:** criar conversas, renomear, excluir e retomar conversas antigas. Cada usuário vê apenas as próprias conversas.
+* **Análises disponíveis:**
+  * **Vendas:** faturamento e ticket médio por período (já com comparação automática com o período anterior), comparação entre dois períodos, evolução por dia/semana/mês com tendência, e ranking de produtos.
+  * **Lucro:** receita, custo, lucro bruto e margem por produto, incluindo quem vende muito com margem baixa.
+  * **Clientes:** melhores clientes, ticket médio, curva ABC e clientes inativos.
+  * **Equipe:** vendas, faturamento, ticket médio e desconto médio por vendedor.
+  * **Estoque:** dias de cobertura, previsão de ruptura, sugestão de compra, capital parado e produtos encalhados.
+  * **Financeiro:** contas a pagar e a receber, fluxo de caixa projetado por semana, aging dos vencidos e custo das formas de pagamento (quanto se perde em taxas).
+* **Períodos aceitos:** hoje, ontem, últimos 7/30/90 dias, mês atual, mês passado, ano atual, todo o histórico, ou um intervalo de datas específico.
 * **Provedores de IA:** Google Gemini (nuvem) ou Ollama (IA local, instalada no servidor da empresa).
 * **Configuração:** quem tem a permissão *Configurar IA* define o provedor padrão, o modelo e a chave de API do Gemini da empresa.
 * **Importante:** o assistente só consulta as áreas que o papel do usuário permite. Um vendedor sem acesso ao Financeiro também não recebe dados financeiros pelo assistente.

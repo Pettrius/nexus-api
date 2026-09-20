@@ -1,11 +1,15 @@
 """Skills do Agente de IA para consulta e diagnóstico de Produtos e Estoque."""
-from sqlalchemy import or_, select
+from datetime import date, timedelta
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
+from app.modules.ai.skills.periodo import parametros_periodo, resolver_periodo
 from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
+from app.modules.vendas.models import ItemVenda, Venda
 
 
 @skill(
@@ -179,3 +183,108 @@ def consultar_movimentacoes_estoque(
         })
 
     return {"movimentacoes": resultado}
+
+
+@skill(
+    name="projetar_estoque",
+    permissao=Permissao.PRODUTOS_LER,
+    description=(
+        "Projeta a situação futura do estoque com base no ritmo real de vendas: quantos dias de "
+        "cobertura cada produto tem, a data prevista de ruptura, o capital parado e os produtos "
+        "encalhados (sem venda no período). Use para perguntas sobre o que vai acabar, o que "
+        "comprar, prioridade de reposição ou produtos parados."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            **parametros_periodo("Período usado para calcular a média de saída diária."),
+            "dias_alerta": {
+                "type": "integer",
+                "description": "Considerar em risco os produtos com cobertura menor que este número de dias (padrão: 15).",
+            },
+            "limite": {
+                "type": "integer",
+                "description": "Máximo de produtos por lista (padrão: 10, máximo: 30).",
+            },
+        },
+    },
+)
+def projetar_estoque(
+    db: Session,
+    periodo: str | None = None,
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+    dias_alerta: int = 15,
+    limite: int = 10,
+) -> dict:
+    try:
+        janela = resolver_periodo(periodo, data_inicio, data_fim)
+    except ValueError as erro:
+        return {"erro": str(erro)}
+
+    limite_ajustado = min(max(limite or 10, 1), 30)
+    dias_periodo = janela.dias or 30
+
+    # Quanto cada produto vendeu no período (só vendas concluídas)
+    vendidos = dict(
+        db.execute(
+            select(ItemVenda.produto_id, func.sum(ItemVenda.quantidade))
+            .join(Venda, Venda.id == ItemVenda.venda_id)
+            .where(Venda.status == "concluida", *janela.filtros(Venda.data_venda))
+            .group_by(ItemVenda.produto_id)
+        ).all()
+    )
+
+    produtos = list(db.scalars(select(Produto).where(Produto.ativo.is_(True))).all())
+    hoje = date.today()
+
+    em_risco, encalhados = [], []
+    capital_parado = 0.0
+
+    for p in produtos:
+        saldo = float(p.saldo_atual)
+        quantidade_vendida = float(vendidos.get(p.id, 0) or 0)
+        media_diaria = quantidade_vendida / dias_periodo if dias_periodo else 0.0
+        capital_parado += saldo * float(p.preco_custo)
+
+        item = {
+            "produto_id": p.id,
+            "produto_nome": p.nome,
+            "sku": p.sku,
+            "saldo_atual": saldo,
+            "estoque_minimo": float(p.estoque_minimo),
+            "vendido_no_periodo": quantidade_vendida,
+            "media_saida_diaria": round(media_diaria, 2),
+        }
+
+        if media_diaria > 0:
+            dias_cobertura = saldo / media_diaria
+            item["dias_de_cobertura"] = round(dias_cobertura, 1)
+            item["data_prevista_ruptura"] = (
+                hoje + timedelta(days=int(dias_cobertura))
+            ).strftime("%d/%m/%Y")
+            # Quanto comprar para voltar ao nível de um período de vendas
+            item["sugestao_compra"] = round(max(0.0, quantidade_vendida - saldo), 2)
+            if dias_cobertura < dias_alerta:
+                em_risco.append(item)
+        elif saldo > 0:
+            # Vendeu zero no período e ainda tem saldo: dinheiro parado na prateleira
+            item["capital_parado"] = round(saldo * float(p.preco_custo), 2)
+            encalhados.append(item)
+
+    em_risco.sort(key=lambda i: i["dias_de_cobertura"])
+    encalhados.sort(key=lambda i: -i["capital_parado"])
+
+    return {
+        "periodo_analisado": janela.rotulo,
+        "dias_considerados": dias_periodo,
+        "criterio_risco": f"cobertura menor que {dias_alerta} dias",
+        "total_produtos_ativos": len(produtos),
+        "capital_total_em_estoque": round(capital_parado, 2),
+        "produtos_em_risco_de_ruptura": em_risco[:limite_ajustado],
+        "produtos_encalhados": encalhados[:limite_ajustado],
+        "observacao": (
+            "A média diária vem das vendas concluídas no período. Produtos sem venda no período "
+            "não têm previsão de ruptura — aparecem como encalhados quando ainda há saldo."
+        ),
+    }
