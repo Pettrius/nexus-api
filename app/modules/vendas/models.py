@@ -15,6 +15,15 @@ class Venda(TenantBase):
     cliente_id: Mapped[int | None] = mapped_column(ForeignKey("pessoas.id"), index=True)
     vendedor_id: Mapped[int | None] = mapped_column(ForeignKey("pessoas.id"), index=True)
     valor_sem_desconto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=0)
+    # Como o desconto foi informado pelo operador: em % ou em reais.
+    desconto_tipo: Mapped[str] = mapped_column(
+        Enum("percentual", "valor", name="tipo_desconto_venda"),
+        nullable=False, default="percentual",
+    )
+    # Valor digitado quando o desconto é em reais (0 quando é percentual).
+    desconto_valor: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=0)
+    # Percentual efetivo — derivado quando o desconto é em reais, para relatórios
+    # e telas continuarem tendo uma única referência.
     percentual_desconto: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     valor_com_desconto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=0)
     valor_taxa_pagamento: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=0)

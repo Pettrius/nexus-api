@@ -1,5 +1,8 @@
+from decimal import Decimal
 from datetime import date
-from sqlalchemy import or_, select
+from fastapi import HTTPException, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
@@ -36,9 +39,23 @@ def update_forma_pagamento(db: Session, fp: FormaPagamento, data: FormaPagamento
     return fp
 
 
+def _erro_em_uso(db: Session, o_que: str, onde: str) -> HTTPException:
+    db.rollback()
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"Não é possível excluir: {o_que} já está em uso em {onde}. "
+            "Para parar de usá-la, crie uma nova e deixe esta apenas de histórico."
+        ),
+    )
+
+
 def delete_forma_pagamento(db: Session, fp: FormaPagamento) -> None:
-    db.delete(fp)
-    db.commit()
+    try:
+        db.delete(fp)
+        db.commit()
+    except IntegrityError:
+        raise _erro_em_uso(db, "esta forma de pagamento", "vendas ou lançamentos financeiros")
 
 
 # ── CategoriaFinanceira ─────────────────────────────────────────────────────
@@ -68,8 +85,11 @@ def update_categoria(db: Session, cat: CategoriaFinanceira, data: CategoriaUpdat
 
 
 def delete_categoria(db: Session, cat: CategoriaFinanceira) -> None:
-    db.delete(cat)
-    db.commit()
+    try:
+        db.delete(cat)
+        db.commit()
+    except IntegrityError:
+        raise _erro_em_uso(db, "esta categoria", "lançamentos financeiros")
 
 
 # ── FinanceiroTitulo ─────────────────────────────────────────────────────────
@@ -143,3 +163,42 @@ def update_titulo(db: Session, titulo: FinanceiroTitulo, data: TituloUpdate) -> 
 def delete_titulo(db: Session, titulo: FinanceiroTitulo) -> None:
     db.delete(titulo)
     db.commit()
+
+
+def resumo_financeiro(db: Session) -> dict:
+    """Calcula os KPIs no banco, considerando todos os títulos do tenant."""
+    hoje = date.today()
+
+    def _soma(tipo: str, status: str, vencidos: bool = False) -> Decimal:
+        filtros = [FinanceiroTitulo.tipo == tipo, FinanceiroTitulo.status == status]
+        if vencidos:
+            filtros.append(FinanceiroTitulo.data_vencimento < hoje)
+        return db.scalar(select(func.sum(FinanceiroTitulo.valor)).where(*filtros)) or Decimal("0")
+
+    def _conta(tipo: str, status: str, vencidos: bool = False) -> int:
+        filtros = [FinanceiroTitulo.tipo == tipo, FinanceiroTitulo.status == status]
+        if vencidos:
+            filtros.append(FinanceiroTitulo.data_vencimento < hoje)
+        return db.scalar(select(func.count(FinanceiroTitulo.id)).where(*filtros)) or 0
+
+    a_receber = _soma("receita", "pendente")
+    a_pagar = _soma("despesa", "pendente")
+    recebido = _soma("receita", "pago")
+    pago = _soma("despesa", "pago")
+    vencido_receber = _soma("receita", "pendente", vencidos=True)
+    vencido_pagar = _soma("despesa", "pendente", vencidos=True)
+
+    return {
+        "total_a_receber": a_receber,
+        "quantidade_a_receber": _conta("receita", "pendente"),
+        "total_a_pagar": a_pagar,
+        "quantidade_a_pagar": _conta("despesa", "pendente"),
+        "saldo_previsto": a_receber - a_pagar,
+        "total_recebido": recebido,
+        "total_pago": pago,
+        "saldo_realizado": recebido - pago,
+        "total_vencido_a_receber": vencido_receber,
+        "total_vencido_a_pagar": vencido_pagar,
+        "quantidade_vencidos": _conta("receita", "pendente", vencidos=True)
+        + _conta("despesa", "pendente", vencidos=True),
+    }

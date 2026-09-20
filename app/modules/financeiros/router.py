@@ -8,6 +8,7 @@ from app.modules.financeiros import service
 from app.modules.financeiros.schemas import (
     CategoriaCreate, CategoriaRead, CategoriaUpdate,
     FormaPagamentoCreate, FormaPagamentoRead, FormaPagamentoUpdate,
+    ResumoFinanceiro,
     TituloCreate, TituloRead, TituloUpdate,
 )
 
@@ -131,7 +132,7 @@ def delete_categoria(
 @router.get("/titulos", response_model=list[TituloRead])
 def list_titulos(
     tipo: str | None = Query(None, description="Filtrar por 'receita', 'despesa' ou 'todos'"),
-    status: str | None = Query(None, description="Filtrar por 'pendente', 'pago', 'atrasado', 'cancelado' ou 'todos'"),
+    status: str | None = Query(None, description="Filtrar por 'pendente', 'pago', 'cancelado' ou 'todos'"),
     pessoa_id: int | None = Query(None, description="Filtrar por pessoa/cliente/fornecedor específico"),
     categoria_id: int | None = Query(None, description="Filtrar por categoria financeira"),
     data_inicio: date | None = Query(None, description="Data de vencimento inicial (YYYY-MM-DD)"),
@@ -156,6 +157,15 @@ def list_titulos(
         skip=skip,
         limit=limit,
     )
+
+
+@router.get("/titulos/resumo", response_model=ResumoFinanceiro)
+def resumo_financeiro(
+    db: Session = Depends(get_tenant_session),
+    _user: CurrentUser = Depends(require_permission(Permissao.FINANCEIRO_LER)),
+):
+    """Totais de contas a pagar e a receber, calculados sobre todos os títulos."""
+    return service.resumo_financeiro(db)
 
 
 @router.get("/titulos/{titulo_id}", response_model=TituloRead)

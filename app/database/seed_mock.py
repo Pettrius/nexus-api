@@ -1,5 +1,5 @@
 """
-Seed de Desenvolvimento Completo e Contemporâneo para o NEXUS ERP.
+Seed de Desenvolvimento Completo e Contemporâneo para o IntelliData ERP.
 
 Gera um ecossistema realista cobrindo:
 - Catálogo amplo de produtos com mix saudável, críticos e em ruptura (saldo 0).
@@ -163,7 +163,7 @@ PRODUTOS_CATALOGO = [
 def run_seed() -> None:
     print("")
     print("==================================================================")
-    print("   NEXUS ERP - Gerando Base de Dados Contemporânea e Realista     ")
+    print("   IntelliData ERP - Gerando Base de Dados Contemporânea e Realista     ")
     print("==================================================================")
     print("")
 
@@ -178,7 +178,7 @@ def run_seed() -> None:
     cat_session = SessionLocal()
     tenant = Tenant(
         identificador="demo",
-        nome="NEXUS Informática & Automação Comercial",
+        nome="IntelliData Informática & Automação Comercial",
         db_host="localhost",
         db_port=3306,
         db_name="gestao_comercial_tenant_demo",
@@ -200,9 +200,9 @@ def run_seed() -> None:
         # ── 1. Dados da Empresa e Configuração IA ─────────────────────────────
         print("[3/9] Configurando Empresa, Categorias Financeiras e Formas de Pagamento...")
         empresa = Empresa(
-            nome="NEXUS INFORMÁTICA & AUTOMAÇÃO LTDA",
+            nome="INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA",
             telefone="3534719000",
-            email="contato@nexusinfo.com.br",
+            email="contato@intellidata.com.br",
             cidade="Santa Rita do Sapucaí",
             estado="MG",
         )
@@ -234,7 +234,8 @@ def run_seed() -> None:
         fp_pix = FormaPagamento(nome="Pix", taxa_percentual=Decimal("0.0"), taxa_fixa=Decimal("0.0"), dias_recebimento=0)
         fp_debito = FormaPagamento(nome="Cartão de Débito", taxa_percentual=Decimal("1.49"), taxa_fixa=Decimal("0.0"), dias_recebimento=1)
         fp_credito_1x = FormaPagamento(nome="Cartão de Crédito 1x", taxa_percentual=Decimal("2.99"), taxa_fixa=Decimal("0.0"), dias_recebimento=30)
-        fp_credito_parc = FormaPagamento(nome="Cartão de Crédito Parcelado", taxa_percentual=Decimal("4.50"), taxa_fixa=Decimal("0.0"), dias_recebimento=30)
+        fp_credito_parc = FormaPagamento(nome="Cartão de Crédito 4x", taxa_percentual=Decimal("4.50"), taxa_fixa=Decimal("0.0"),
+                                         dias_recebimento=30, numero_parcelas=4, intervalo_dias=30)
         fp_boleto = FormaPagamento(nome="Boleto Bancário", taxa_percentual=Decimal("0.0"), taxa_fixa=Decimal("2.90"), dias_recebimento=2)
 
         formas_pagto_list = [fp_dinheiro, fp_pix, fp_debito, fp_credito_1x, fp_credito_parc, fp_boleto]
@@ -526,7 +527,7 @@ def run_seed() -> None:
                         tit_status = "pago"
                         dt_pagto = dt_vencimento
                     else:
-                        tit_status = "atrasado"
+                        tit_status = "pendente"
                         dt_pagto = None
                 else:
                     tit_status = "pendente"
@@ -630,7 +631,7 @@ def run_seed() -> None:
         pedidos_compras = [
             ("Lote de Monitores & Notebooks", fornecedores[0][0], Decimal("18500.00"), hoje_date - timedelta(days=40), "pago"),
             ("Reposição Cabos Furukawa & Patch Panels", fornecedores[1][0], Decimal("4200.00"), hoje_date - timedelta(days=20), "pago"),
-            ("Lote Fontes Corsair & Gabinetes", fornecedores[2][0], Decimal("8900.00"), hoje_date - timedelta(days=5), "atrasado"),  # Despesa atrasada proposital
+            ("Lote Fontes Corsair & Gabinetes", fornecedores[2][0], Decimal("8900.00"), hoje_date - timedelta(days=5), "pendente"),  # Despesa vencida proposital
             ("Lote Placas de Vídeo RTX 4060", fornecedores[5][0], Decimal("15400.00"), hoje_date + timedelta(days=12), "pendente"),
             ("Lote Memórias Kingston & SSDs", fornecedores[6][0], Decimal("9600.00"), hoje_date + timedelta(days=25), "pendente"),
         ]
@@ -669,7 +670,7 @@ def run_seed() -> None:
     print("           SEED MOCK EXECUTADO COM 100% DE SUCESSO!               ")
     print("==================================================================")
     print("")
-    print("🏢 Empresa: NEXUS INFORMÁTICA & AUTOMAÇÃO LTDA")
+    print("🏢 Empresa: INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA")
     print("👥 Equipe:  Admin + 3 Vendedores (Lucas, Camila, Rafael)")
     print("📦 Catálogo: 25 Produtos (17 Saudáveis, 5 Críticos, 3 Ruptura Total)")
     print("🛒 Vendas:   160 Pedidos com itens, descontos e pagamentos")

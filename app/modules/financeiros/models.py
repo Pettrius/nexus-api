@@ -15,7 +15,11 @@ class FormaPagamento(TenantBase):
     nome: Mapped[str] = mapped_column(String(50), nullable=False)
     taxa_percentual: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     taxa_fixa: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=0)
+    # Dias até o recebimento da 1ª parcela (0 = à vista).
     dias_recebimento: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Parcelamento do repasse: 4 parcelas a cada 30 dias, por exemplo.
+    numero_parcelas: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    intervalo_dias: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     ativo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -38,8 +42,11 @@ class FinanceiroTitulo(TenantBase):
     valor: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     data_vencimento: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     data_pagamento: Mapped[date | None] = mapped_column(Date)
+    # "atrasado" não existe como estado gravado: um título vencido continua
+    # "pendente" e o vencimento é calculado pela data. Ter o estado no banco
+    # deixava esses títulos fora dos totais (nem pendentes, nem pagos).
     status: Mapped[str] = mapped_column(
-        Enum("pendente", "pago", "atrasado", "cancelado", name="status_titulo"),
+        Enum("pendente", "pago", "cancelado", name="status_titulo"),
         nullable=False, default="pendente", index=True,
     )
     forma_pagamento_id: Mapped[int | None] = mapped_column(ForeignKey("formas_pagamento.id"), index=True)

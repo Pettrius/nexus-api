@@ -168,6 +168,8 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
             FormaPagamento(nome="PIX", taxa_percentual=0, taxa_fixa=0, dias_recebimento=0),
             FormaPagamento(nome="Cartão de Débito", taxa_percentual=1.5, taxa_fixa=0, dias_recebimento=1),
             FormaPagamento(nome="Cartão de Crédito", taxa_percentual=3.0, taxa_fixa=0, dias_recebimento=30),
+            FormaPagamento(nome="Cartão de Crédito 3x", taxa_percentual=4.5, taxa_fixa=0,
+                           dias_recebimento=30, numero_parcelas=3, intervalo_dias=30),
         ]
         tenant_session.add_all(formas)
 

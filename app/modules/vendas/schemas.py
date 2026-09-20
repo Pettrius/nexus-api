@@ -2,26 +2,30 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ── Venda ────────────────────────────────────────────────────────────────────
 
 class ItemVendaInput(BaseModel):
     produto_id: int
-    quantidade: Decimal
-    preco_unitario: Decimal
+    quantidade: Decimal = Field(..., gt=0, description="Quantidade vendida (maior que zero)")
+    preco_unitario: Decimal = Field(..., ge=0, description="Preço unitário praticado")
 
 
 class PagamentoVendaInput(BaseModel):
     forma_pagamento_id: int
-    valor: Decimal
+    valor: Decimal = Field(..., gt=0, description="Valor do pagamento (maior que zero)")
 
 
 class VendaCreate(BaseModel):
     cliente_id: int | None = None
     vendedor_id: int | None = None
-    percentual_desconto: Decimal = Decimal("0")
+    # Desconto: em % (padrão) ou em reais. O valor usado é o do tipo escolhido.
+    desconto_tipo: Literal["percentual", "valor"] = "percentual"
+    desconto_valor: Decimal = Field(Decimal("0"), ge=0)
+    # Acima de 100% o valor da venda ficaria negativo.
+    percentual_desconto: Decimal = Field(Decimal("0"), ge=0, le=100)
     status: Literal["prospecto", "concluida", "cancelada"] = "concluida"
     observacoes: str | None = None
     itens: list[ItemVendaInput]
@@ -31,7 +35,9 @@ class VendaCreate(BaseModel):
 class VendaUpdate(BaseModel):
     cliente_id: int | None = None
     vendedor_id: int | None = None
-    percentual_desconto: Decimal | None = None
+    desconto_tipo: Literal["percentual", "valor"] | None = None
+    desconto_valor: Decimal | None = Field(None, ge=0)
+    percentual_desconto: Decimal | None = Field(None, ge=0, le=100)
     status: Literal["prospecto", "concluida", "cancelada"] | None = None
     observacoes: str | None = None
     itens: list[ItemVendaInput] | None = None
@@ -65,6 +71,8 @@ class VendaRead(BaseModel):
     cliente_id: int | None
     vendedor_id: int | None
     valor_sem_desconto: Decimal
+    desconto_tipo: str = "percentual"
+    desconto_valor: Decimal = Decimal("0")
     percentual_desconto: Decimal
     valor_com_desconto: Decimal
     valor_taxa_pagamento: Decimal
