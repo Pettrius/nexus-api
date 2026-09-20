@@ -1,7 +1,9 @@
 """Definição base de Skills / Ferramentas para o Agente de IA."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 from sqlalchemy.orm import Session
+
+from app.core.permissions import Permissao
 
 
 @dataclass
@@ -10,6 +12,10 @@ class SkillDefinition:
     description: str
     parameters: dict[str, Any]
     func: Callable[..., Any]
+    # Permissão exigida para usar a skill. A IA consulta o banco direto, então
+    # sem isso ela contornaria o bloqueio que o usuário tem nas telas.
+    # None = liberada para qualquer usuário do assistente (ex.: manuais).
+    permissao: Permissao | None = None
     requires_db: bool = True
 
     def to_gemini_declaration(self) -> dict[str, Any]:
@@ -40,14 +46,25 @@ class SkillDefinition:
         return self.func(**kwargs)
 
 
-def skill(name: str, description: str, parameters: dict[str, Any], requires_db: bool = True):
-    """Decorador para registrar uma função Python como uma Skill do Agente de IA."""
+def skill(
+    name: str,
+    description: str,
+    parameters: dict[str, Any],
+    permissao: Permissao | None,
+    requires_db: bool = True,
+):
+    """Decorador para registrar uma função Python como uma Skill do Agente de IA.
+
+    `permissao` é obrigatório (sem default) de propósito: toda skill nova precisa
+    decidir explicitamente quem pode usá-la — passe None só para conteúdo público.
+    """
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         skill_def = SkillDefinition(
             name=name,
             description=description.strip(),
             parameters=parameters,
             func=func,
+            permissao=permissao,
             requires_db=requires_db,
         )
         # Import tardio para evitar dependência circular

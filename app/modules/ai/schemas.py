@@ -3,9 +3,17 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+PROMPT_MAX_CARACTERES = 8000
+CONTEXTO_MAX_CARACTERES = 4000
+HISTORICO_MAX_MENSAGENS = 20
+
+
 class ChatMessage(BaseModel):
-    role: Literal["user", "assistant", "system"]
-    content: str
+    # "system" não é aceito do cliente: instruções de sistema são exclusivas do
+    # backend. Aceitá-lo permitiria ao usuário reescrever as regras do assistente
+    # (inclusive as de permissão).
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=PROMPT_MAX_CARACTERES)
 
 
 class AIMensagemResponse(BaseModel):
@@ -91,10 +99,21 @@ class TestarChaveResponse(BaseModel):
 
 
 class AIChatRequest(BaseModel):
-    prompt: str = Field(..., description="Pergunta ou instrução para o assistente comercial")
+    # Limites evitam que uma única requisição consuma uma janela de contexto
+    # inteira (custo) ou afogue o prompt de sistema.
+    prompt: str = Field(
+        ..., min_length=1, max_length=PROMPT_MAX_CARACTERES,
+        description="Pergunta ou instrução para o assistente comercial",
+    )
     conversa_id: int | None = Field(None, description="ID da conversa existente ou None para criar nova conversa automaticamente")
-    contexto_adicional: str | None = Field(None, description="Contexto adicional opcional enviado pelo cliente/frontend")
-    historico: list[ChatMessage] | None = Field(None, description="Histórico manual opcional (caso não utilize persistência por conversa_id)")
+    contexto_adicional: str | None = Field(
+        None, max_length=CONTEXTO_MAX_CARACTERES,
+        description="Contexto adicional opcional enviado pelo cliente/frontend",
+    )
+    historico: list[ChatMessage] | None = Field(
+        None, max_length=HISTORICO_MAX_MENSAGENS,
+        description="Histórico manual opcional (caso não utilize persistência por conversa_id)",
+    )
     provedor: Literal["gemini", "ollama"] | None = Field(None, description="Provedor de IA ('gemini' ou 'ollama'). Se nulo, utiliza o padrão do sistema.")
     modelo: str | None = Field(None, description="Modelo específico opcional (ex: 'gemini-flash-latest', 'granite3.2')")
 
@@ -108,31 +127,6 @@ class AIChatResponse(BaseModel):
     titulo: str | None = None
     mensagem_usuario_id: int | None = None
     mensagem_assistente_id: int | None = None
-
-
-class AnaliseVendasResponse(BaseModel):
-    resumo_executivo: str
-    analise_detalhada: str
-    modelo: str
-    provedor: str = "gemini"
-    data_geracao: str
-
-
-class SugestaoEstoqueItem(BaseModel):
-    produto_id: int
-    produto_nome: str
-    saldo_atual: float
-    estoque_minimo: float
-    status_critico: bool
-    sugestao_ia: str
-
-
-class SugestaoEstoqueResponse(BaseModel):
-    itens_analisados: int
-    itens_criticos: list[SugestaoEstoqueItem]
-    parecer_geral_ia: str
-    modelo: str
-    provedor: str = "gemini"
 
 
 class TestarOllamaRequest(BaseModel):

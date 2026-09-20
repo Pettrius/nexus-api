@@ -23,8 +23,8 @@ def get_or_create_tenant_config(db: Session) -> AIConfiguracao:
     if not config:
         config = AIConfiguracao(
             provedor_padrao="gemini" if settings.GEMINI_API_KEY else "ollama",
-            gemini_modelo=settings.GEMINI_MODEL or "gemini-3.5-flash",
-            ollama_modelo=settings.OLLAMA_MODEL or "granite3.2",
+            gemini_modelo=settings.GEMINI_MODEL,
+            ollama_modelo=settings.OLLAMA_MODEL,
         )
         db.add(config)
         db.commit()
@@ -61,10 +61,11 @@ def get_effective_gemini_key(db: Session | None = None) -> tuple[str | None, str
 def test_gemini_key(api_key: str) -> dict:
     """Testa a conectividade com a API do Google Gemini usando uma chave específica."""
     key_limpa = api_key.strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key_limpa}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
     try:
         with httpx.Client(timeout=15.0) as client:
-            resp = client.get(url)
+            # Chave no cabeçalho, nunca na URL (URLs vão parar em logs).
+            resp = client.get(url, headers={"x-goog-api-key": key_limpa})
             if resp.status_code == 200:
                 models_data = resp.json().get("models", [])
                 modelos = [
@@ -180,10 +181,10 @@ def get_available_providers(db: Session | None = None) -> dict:
         ollama_modelos_instalados = ["granite4.2:8b", "granite3.2", "granite3.2:8b", "gemma4:e4b"]
 
     provedor_padrao = "gemini" if gemini_disponivel else "ollama"
-    modelo_gemini_padrao = settings.GEMINI_MODEL or "gemini-3.5-flash"
+    modelo_gemini_padrao = settings.GEMINI_MODEL
     
     # Se o modelo padrão configurado não estiver instalado, seleciona o primeiro instalado
-    modelo_ollama_padrao = settings.OLLAMA_MODEL or "granite4.2:8b"
+    modelo_ollama_padrao = settings.OLLAMA_MODEL
     if ollama_modelos_instalados and modelo_ollama_padrao not in ollama_modelos_instalados:
         modelo_ollama_padrao = ollama_modelos_instalados[0]
 

@@ -1,12 +1,10 @@
 """Serviço de Orquestração do Agente de IA com Loop ReAct e Execução de Skills."""
-from datetime import datetime
-from decimal import Decimal
 import json
 import logging
 from typing import Iterator
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.authz import AcessoUsuario
 from app.modules.ai import conversations_service
 from app.modules.ai.context_builder import (
     build_assistant_system_prompt,
@@ -14,28 +12,26 @@ from app.modules.ai.context_builder import (
 )
 from app.modules.ai.providers import get_llm_provider
 from app.modules.ai.skills.registry import skill_registry
-from app.modules.financeiros.models import FinanceiroTitulo
-from app.modules.produtos.models import Produto
-from app.modules.vendas.models import Venda, ItemVenda
 
 logger = logging.getLogger(__name__)
 
 
 def _montar_mensagens_iniciais(
     db: Session,
+    acesso: AcessoUsuario,
     prompt: str,
     contexto_adicional: str | None = None,
     historico: list[dict] | None = None,
 ) -> list[dict]:
     """Compõe a sequência inicial de mensagens (System Prompt + Histórico + Pergunta Atual)."""
-    tenant_snapshot = extract_quick_tenant_summary(db)
-    system_prompt = build_assistant_system_prompt(tenant_snapshot)
+    tenant_snapshot = extract_quick_tenant_summary(db, acesso)
+    system_prompt = build_assistant_system_prompt(acesso, tenant_snapshot)
 
     messages = [{"role": "system", "content": system_prompt}]
 
     if historico:
         for msg in historico:
-            if isinstance(msg, dict) and "role" in msg and "content" in msg:
+            if isinstance(msg, dict) and msg.get("role") in ("user", "assistant") and "content" in msg:
                 messages.append({"role": msg["role"], "content": msg["content"]})
 
     user_content = prompt
@@ -48,6 +44,7 @@ def _montar_mensagens_iniciais(
 
 def chat_com_assistente(
     db: Session,
+    acesso: AcessoUsuario,
     prompt: str,
     contexto_adicional: str | None = None,
     historico: list[dict] | None = None,
@@ -64,15 +61,16 @@ def chat_com_assistente(
     llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
     messages = _montar_mensagens_iniciais(
         db=db,
+        acesso=acesso,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
         historico=historico,
     )
 
     tools = (
-        skill_registry.get_gemini_tools_payload()
+        skill_registry.get_gemini_tools_payload(acesso)
         if llm.provider_id == "gemini"
-        else skill_registry.get_ollama_tools_payload()
+        else skill_registry.get_ollama_tools_payload(acesso)
     )
 
     for step in range(max_steps):
@@ -102,7 +100,7 @@ def chat_com_assistente(
         # Executa cada skill e anexa o resultado
         for tc in turn_result.tool_calls:
             logger.info(f"Agente ({llm.provider_id}) executando Skill '{tc.name}' com argumentos: {tc.arguments}")
-            tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments)
+            tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments, acesso=acesso)
             messages.append({
                 "role": "tool",
                 "name": tc.name,
@@ -116,6 +114,7 @@ def chat_com_assistente(
 
 def processar_chat(
     db: Session,
+    acesso: AcessoUsuario,
     usuario_id: int,
     prompt: str,
     conversa_id: int | None = None,
@@ -144,6 +143,7 @@ def processar_chat(
     # 2. Executa o Agente com Skills
     resposta_ia, prov_usado, mod_usado = chat_com_assistente(
         db=db,
+        acesso=acesso,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
         historico=historico_para_ia,
@@ -175,6 +175,7 @@ def processar_chat(
 
 def processar_chat_stream(
     db: Session,
+    acesso: AcessoUsuario,
     usuario_id: int,
     prompt: str,
     conversa_id: int | None = None,
@@ -207,15 +208,16 @@ def processar_chat_stream(
     llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
     messages = _montar_mensagens_iniciais(
         db=db,
+        acesso=acesso,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
         historico=historico_para_ia,
     )
 
     tools = (
-        skill_registry.get_gemini_tools_payload()
+        skill_registry.get_gemini_tools_payload(acesso)
         if llm.provider_id == "gemini"
-        else skill_registry.get_ollama_tools_payload()
+        else skill_registry.get_ollama_tools_payload(acesso)
     )
 
     # 2. Notifica início com metadados
@@ -262,7 +264,7 @@ def processar_chat_stream(
                 }
                 yield f"data: {json.dumps(tool_event, ensure_ascii=False)}\n\n"
 
-                tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments)
+                tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments, acesso=acesso)
                 messages.append({
                     "role": "tool",
                     "name": tc.name,
@@ -303,146 +305,24 @@ def processar_chat_stream(
 
     except Exception as exc:
         logger.error(f"Erro no processamento de streaming da IA ({llm.provider_id}:{llm.model_name}): {exc}", exc_info=True)
-        err_msg = str(exc)
+        # HTTPException dos provedores já traz mensagem pensada para o usuário
+        # (ex.: modelo não instalado no Ollama). Qualquer outra exceção pode
+        # conter detalhes internos (SQL, caminhos) e não é repassada.
         if hasattr(exc, "detail"):
             err_msg = str(exc.detail)
+        else:
+            err_msg = "Ocorreu um erro inesperado ao processar a resposta. Tente novamente."
 
         # Notifica o cliente via SSE com evento de erro e encerra o stream sem travar o front
         err_event = {
             "type": "error",
             "erro": err_msg,
         }
+        # Montado fora da f-string: barra invertida dentro de expressão de
+        # f-string só é aceita a partir do Python 3.12.
+        aviso = f"\n\n⚠️ **Erro ao comunicar com a IA ({llm.provider_id}:{llm.model_name}):**\n{err_msg}"
+        chunk_erro = {"type": "chunk", "delta": aviso}
+        done_erro = {"type": "done", "conversa_id": conversa.id, "mensagem_assistente_id": None}
         yield f"data: {json.dumps(err_event, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'chunk', 'delta': f'\n\n⚠️ **Erro ao comunicar com a IA ({llm.provider_id}:{llm.model_name}):**\n{err_msg}'}, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'done', 'conversa_id': conversa.id, 'mensagem_assistente_id': None}, ensure_ascii=False)}\n\n"
-
-
-def gerar_insights_vendas(db: Session, provedor: str | None = None, modelo: str | None = None) -> dict:
-    """Coleta métricas comerciais do tenant no banco de dados e gera relatório executivo estruturado."""
-    total_vendas = db.scalar(select(func.count(Venda.id))) or 0
-    faturamento_bruto = db.scalar(select(func.sum(Venda.valor_sem_desconto))) or Decimal("0")
-    faturamento_liquido = db.scalar(select(func.sum(Venda.valor_liquido))) or Decimal("0")
-    total_descontos = faturamento_bruto - faturamento_liquido
-
-    vendas_concluidas = db.scalar(select(func.count(Venda.id)).where(Venda.status == "concluida")) or 0
-    vendas_canceladas = db.scalar(select(func.count(Venda.id)).where(Venda.status == "cancelada")) or 0
-
-    receitas_pendentes = db.scalar(
-        select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status.in_(["pendente", "atrasado"])
-        )
-    ) or Decimal("0")
-    despesas_pendentes = db.scalar(
-        select(func.sum(FinanceiroTitulo.valor)).where(
-            FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status.in_(["pendente", "atrasado"])
-        )
-    ) or Decimal("0")
-
-    top_produtos_rows = db.execute(
-        select(Produto.nome, func.sum(ItemVenda.quantidade).label("qtd_total"))
-        .join(ItemVenda, ItemVenda.produto_id == Produto.id)
-        .group_by(Produto.id, Produto.nome)
-        .order_by(func.sum(ItemVenda.quantidade).desc())
-        .limit(5)
-    ).all()
-    top_produtos_str = ", ".join([f"{p[0]} ({p[1]} un)" for p in top_produtos_rows]) or "Nenhum produto vendido ainda."
-
-    prompt_contexto = f"""
-    MÉTRICAS DO NEGÓCIO PARA ANÁLISE:
-    - Total de Vendas Registradas: {total_vendas} ({vendas_concluidas} concluídas, {vendas_canceladas} canceladas)
-    - Faturamento Bruto: R$ {faturamento_bruto:,.2f}
-    - Faturamento Líquido (após descontos e taxas): R$ {faturamento_liquido:,.2f}
-    - Total Concedido em Descontos/Taxas: R$ {total_descontos:,.2f}
-    - Contas a Receber Pendentes/Atrasadas: R$ {receitas_pendentes:,.2f}
-    - Contas a Pagar Pendentes/Atrasadas: R$ {despesas_pendentes:,.2f}
-    - Top Produtos Vendidos: {top_produtos_str}
-
-    INSTRUÇÕES PARA A IA:
-    Forneça um relatório executivo estruturado em 2 partes:
-    1. RESUMO EXECUTIVO: Avaliação geral da saúde financeira e comercial com base nos dados.
-    2. ANÁLISE DETALHADA E RECOMENDAÇÕES: Identificação de pontos fortes, alertas de risco e 3 ações práticas recomendadas para o gestor.
-    """
-
-    system_prompt = (
-        "Você é um consultor executivo sênior especialista em gestão comercial e financeira de empresas. "
-        "Analise os dados fornecidos e produza um relatório estratégico objetivo. "
-        "Inicie a resposta diretamente pela seção '## RESUMO EXECUTIVO' sem cabeçalhos genéricos como 'De:' ou 'Para:'."
-    )
-
-    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
-    resposta_ia = llm.generate([
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": prompt_contexto},
-    ])
-
-    resumo = resposta_ia
-    if "##" in resposta_ia:
-        partes = resposta_ia.split("##")
-        for p in partes:
-            if "RESUMO EXECUTIVO" in p.upper():
-                linhas_p = [l.strip() for l in p.split("\n") if l.strip() and "RESUMO EXECUTIVO" not in l.upper()]
-                resumo = "\n".join(linhas_p[:3])
-                break
-
-    return {
-        "resumo_executivo": resumo,
-        "analise_detalhada": resposta_ia,
-        "modelo": llm.model_name,
-        "provedor": llm.provider_id,
-        "data_geracao": datetime.now().isoformat(),
-    }
-
-
-def gerar_sugestoes_estoque(db: Session, provedor: str | None = None, modelo: str | None = None) -> dict:
-    """Identifica itens em situação crítica no estoque e solicita parecer da IA."""
-    produtos = list(db.scalars(select(Produto).where(Produto.ativo.is_(True))).all())
-
-    itens_criticos = []
-    lista_para_prompt = []
-
-    for p in produtos:
-        saldo = float(p.saldo_atual)
-        minimo = float(p.estoque_minimo)
-        eh_critico = saldo <= minimo
-
-        if eh_critico or saldo < minimo * 1.5:
-            lista_para_prompt.append(f"- {p.nome} (SKU: {p.sku or 'N/A'}): Saldo Atual = {saldo}, Estoque Mínimo = {minimo}")
-            itens_criticos.append({
-                "produto_id": p.id,
-                "produto_nome": p.nome,
-                "saldo_atual": saldo,
-                "estoque_minimo": minimo,
-                "status_critico": eh_critico,
-                "sugestao_ia": "Aguardando análise...",
-            })
-
-    llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
-
-    if not lista_para_prompt:
-        parecer_geral = "Todos os produtos estão com níveis de estoque adequados acima do estoque mínimo."
-    else:
-        prompt = (
-            "Análise de Estoque Crítico:\n"
-            + "\n".join(lista_para_prompt)
-            + "\n\nCom base nesses itens que estão no limite ou abaixo do mínimo, "
-            "forneça um parecer geral sobre prioridades de compra e reposição para a empresa."
-        )
-        system_prompt = "Você é um especialista em logística e gestão de estoque. Responda de forma concisa e direta."
-        parecer_geral = llm.generate([
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
-        ])
-
-    for item in itens_criticos:
-        if item["status_critico"]:
-            item["sugestao_ia"] = f"CRÍTICO: Saldo ({item['saldo_atual']}) atingiu o limite mínimo ({item['estoque_minimo']}). Solicitar pedido de compra urgente ao fornecedor."
-        else:
-            item["sugestao_ia"] = f"ATENÇÃO: Estoque próximo do limite mínimo. Planejar reposição nas próximas semanas."
-
-    return {
-        "itens_analisados": len(produtos),
-        "itens_criticos": itens_criticos,
-        "parecer_geral_ia": parecer_geral,
-        "modelo": llm.model_name,
-        "provedor": llm.provider_id,
-    }
+        yield f"data: {json.dumps(chunk_erro, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps(done_erro, ensure_ascii=False)}\n\n"

@@ -4,6 +4,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import Produto
@@ -12,6 +13,7 @@ from app.modules.vendas.models import ItemVenda, Venda
 
 @skill(
     name="consultar_resumo_vendas",
+    permissao=Permissao.VENDAS_LER,
     description="Calcula indicadores-chave de desempenho (KPIs) de vendas: faturamento bruto, faturamento líquido, descontos concedidos e volume de vendas.",
     parameters={
         "type": "object",
@@ -56,6 +58,7 @@ def consultar_resumo_vendas(db: Session, periodo_dias: int | None = None) -> dic
 
 @skill(
     name="ranking_produtos_mais_vendidos",
+    permissao=Permissao.VENDAS_LER,
     description="Gera o ranking dos produtos mais vendidos da empresa (campeões de venda) ordenados por quantidade vendida ou faturamento.",
     parameters={
         "type": "object",
@@ -112,6 +115,7 @@ def ranking_produtos_mais_vendidos(db: Session, limite: int = 5) -> dict:
 
 @skill(
     name="consultar_ultimas_vendas",
+    permissao=Permissao.VENDAS_LER,
     description="Consulta as ordens de venda mais recentes emitidas no sistema, com dados do cliente e valores.",
     parameters={
         "type": "object",

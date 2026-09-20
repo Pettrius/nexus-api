@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.deps import CurrentUser, get_tenant_session, require_permission
+from app.core.authz import AcessoUsuario
+from app.core.deps import CurrentUser, get_current_access, get_tenant_session, require_permission
 from app.core.permissions import Permissao
 from app.modules.ai import config_service, conversations_service, service
 from app.modules.ai.schemas import (
@@ -13,9 +14,7 @@ from app.modules.ai.schemas import (
     AIConversaDetalheResponse,
     AIConversaResumoResponse,
     AIConversaUpdate,
-    AnaliseVendasResponse,
     ProvedoresResponse,
-    SugestaoEstoqueResponse,
     TestarChaveRequest,
     TestarChaveResponse,
     TestarOllamaRequest,
@@ -142,6 +141,7 @@ def chat_assistente(
     body: AIChatRequest,
     db: Session = Depends(get_tenant_session),
     user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
+    acesso: AcessoUsuario = Depends(get_current_access),
 ):
     """
     Envia uma mensagem para o assistente virtual de gestão comercial (Google Gemini ou Ollama com dados em tempo real).
@@ -150,6 +150,7 @@ def chat_assistente(
     historico_dicts = [msg.model_dump() for msg in body.historico] if body.historico else None
     resultado = service.processar_chat(
         db=db,
+        acesso=acesso,
         usuario_id=user.id,
         prompt=body.prompt,
         conversa_id=body.conversa_id,
@@ -166,6 +167,7 @@ def chat_assistente_stream(
     body: AIChatRequest,
     db: Session = Depends(get_tenant_session),
     user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
+    acesso: AcessoUsuario = Depends(get_current_access),
 ):
     """
     Transmite a resposta do assistente em tempo real via Server-Sent Events (SSE).
@@ -174,6 +176,7 @@ def chat_assistente_stream(
     historico_dicts = [msg.model_dump() for msg in body.historico] if body.historico else None
     generator = service.processar_chat_stream(
         db=db,
+        acesso=acesso,
         usuario_id=user.id,
         prompt=body.prompt,
         conversa_id=body.conversa_id,
@@ -191,27 +194,3 @@ def chat_assistente_stream(
             "X-Accel-Buffering": "no",
         },
     )
-
-
-@router.post("/insights-vendas", response_model=AnaliseVendasResponse)
-def gerar_insights_vendas(
-    provedor: str | None = Query(None, description="Provedor de IA ('gemini' ou 'ollama')"),
-    modelo: str | None = Query(None, description="Modelo específico"),
-    db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
-):
-    """Gera um parecer executivo e conselhos estratégicos com base nos dados reais de vendas e finanças."""
-    resultado = service.gerar_insights_vendas(db, provedor=provedor, modelo=modelo)
-    return AnaliseVendasResponse(**resultado)
-
-
-@router.post("/sugestoes-estoque", response_model=SugestaoEstoqueResponse)
-def gerar_sugestoes_estoque(
-    provedor: str | None = Query(None, description="Provedor de IA ('gemini' ou 'ollama')"),
-    modelo: str | None = Query(None, description="Modelo específico"),
-    db: Session = Depends(get_tenant_session),
-    _user: CurrentUser = Depends(require_permission(Permissao.IA_USAR)),
-):
-    """Analisa os níveis de estoque e gera recomendações preditivas de compra e reposição."""
-    resultado = service.gerar_sugestoes_estoque(db, provedor=provedor, modelo=modelo)
-    return SugestaoEstoqueResponse(**resultado)

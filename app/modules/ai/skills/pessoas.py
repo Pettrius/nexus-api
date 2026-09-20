@@ -2,12 +2,14 @@
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.pessoas.models import Pessoa, Role
 
 
 @skill(
     name="buscar_pessoas",
+    permissao=Permissao.PESSOAS_LER,
     description="Pesquisa clientes, fornecedores e colaboradores cadastrados por nome, CPF/CNPJ, e-mail, telefone ou cidade.",
     parameters={
         "type": "object",
@@ -94,6 +96,7 @@ def buscar_pessoas(
 
 @skill(
     name="detalhar_pessoa",
+    permissao=Permissao.PESSOAS_LER,
     description="Obtém os dados cadastrais completos (incluindo endereço e contato) de uma pessoa/cliente/fornecedor específico.",
     parameters={
         "type": "object",

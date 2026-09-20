@@ -1,4 +1,4 @@
-"""Módulo de Skills (Ferramentas de Agente) da IA NEXUS."""
+"""Módulo de Skills (Ferramentas de Agente) da IA IntelliData."""
 from app.modules.ai.skills.base import SkillDefinition, skill
 from app.modules.ai.skills.registry import SkillRegistry, skill_registry
 

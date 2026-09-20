@@ -2,6 +2,7 @@
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
@@ -9,6 +10,7 @@ from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFor
 
 @skill(
     name="consultar_estoque",
+    permissao=Permissao.PRODUTOS_LER,
     description="Consulta o saldo de estoque, preços e status dos produtos do catálogo da empresa. Permite filtrar por termos ou listar produtos em nível crítico.",
     parameters={
         "type": "object",
@@ -78,6 +80,7 @@ def consultar_estoque(
 
 @skill(
     name="detalhar_produto",
+    permissao=Permissao.PRODUTOS_LER,
     description="Obtém ficha cadastral detalhada de um produto específico, incluindo fornecedores vinculados, custo acordado e prazo de entrega.",
     parameters={
         "type": "object",
@@ -126,6 +129,7 @@ def detalhar_produto(db: Session, produto_id: int) -> dict:
 
 @skill(
     name="consultar_movimentacoes_estoque",
+    permissao=Permissao.PRODUTOS_LER,
     description="Consulta o histórico recente de entradas e saídas de estoque de produtos.",
     parameters={
         "type": "object",

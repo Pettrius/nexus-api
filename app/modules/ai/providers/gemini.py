@@ -5,26 +5,34 @@ from typing import Any, Iterator
 import httpx
 from fastapi import HTTPException, status
 
+from app.config import settings
 from app.modules.ai.providers.base import BaseLLMProvider, ProviderTurnResult, ToolCall
 
 logger = logging.getLogger(__name__)
 
 FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash"]
+API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
 class GeminiProvider(BaseLLMProvider):
     """Provedor para a API oficial do Google Gemini."""
 
-    def __init__(self, api_key: str, model_name: str = "gemini-3.5-flash", temperature: float = 0.2):
+    def __init__(self, api_key: str, model_name: str | None = None, temperature: float = 0.2):
         if not api_key or len(api_key.strip()) < 5:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Chave de API do Google Gemini não configurada ou inválida.",
             )
         self._api_key = api_key.strip()
-        cleaned_model = model_name.replace("models/", "") if model_name else "gemini-3.5-flash"
+        cleaned_model = (model_name or settings.GEMINI_MODEL).replace("models/", "")
         self._model_name = cleaned_model
         self._temperature = temperature
+
+    @property
+    def _headers(self) -> dict[str, str]:
+        # A chave vai no cabeçalho, não na URL: URLs acabam em logs (httpx, proxies,
+        # monitoramento) e vazariam a chave da empresa.
+        return {"x-goog-api-key": self._api_key}
 
     @property
     def provider_id(self) -> str:
@@ -103,10 +111,10 @@ class GeminiProvider(BaseLLMProvider):
         """Executa a chamada HTTP à API com fallback automático de modelos em caso de sobrecarga."""
         last_error = ""
         for model in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self._api_key}"
+            url = f"{API_BASE}/{model}:generateContent"
             try:
                 with httpx.Client(timeout=60.0) as client:
-                    response = client.post(url, json=payload)
+                    response = client.post(url, json=payload, headers=self._headers)
                     if response.status_code == 200:
                         return response.json(), model
 
@@ -149,6 +157,9 @@ class GeminiProvider(BaseLLMProvider):
 
         models_to_try = [self._model_name] + [m for m in FALLBACK_MODELS if m != self._model_name]
         data, model_usado = self._execute_api_call(payload=payload, models_to_try=models_to_try)
+        # Se o fallback entrou em ação, registra o modelo que de fato respondeu
+        # (é o nome gravado na mensagem) e o prioriza nos próximos turnos.
+        self._model_name = model_usado
 
         candidates = data.get("candidates", [])
         if not candidates:
@@ -195,10 +206,10 @@ class GeminiProvider(BaseLLMProvider):
             }
 
         for model in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={self._api_key}"
+            url = f"{API_BASE}/{model}:streamGenerateContent?alt=sse"
             try:
                 with httpx.Client(timeout=90.0) as client:
-                    with client.stream("POST", url, json=payload) as response:
+                    with client.stream("POST", url, json=payload, headers=self._headers) as response:
                         if response.status_code == 200:
                             for line in response.iter_lines():
                                 line = line.strip()

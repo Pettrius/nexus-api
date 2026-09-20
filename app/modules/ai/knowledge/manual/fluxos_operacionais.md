@@ -1,67 +1,85 @@
-# 🔄 Fluxos Operacionais Passo a Passo - NEXUS Gestão Comercial
+# Passo a Passo das Operações do IntelliData ERP
 
-Este documento serve como guia para a IA instruir o usuário sobre como realizar operações práticas no sistema NEXUS.
-
----
-
-## 🛒 Fluxo 1: Realizar uma Venda Completa
-1. **Identificar o Cliente e Vendedor:**
-   - Selecione o cliente cadastrado (ou cadastre rapidamente em Pessoas marcando `is_cliente: true`).
-   - Defina o vendedor responsável pela ordem.
-2. **Adicionar Itens ao Pedido:**
-   - Para cada produto desejado, selecione o item no Catálogo de Produtos.
-   - O sistema preenche o preço unitário padrão de venda (`preco_venda`), permitindo aplicar desconto se autorizado.
-3. **Definir Condições de Pagamento:**
-   - Selecione uma ou mais formas de pagamento (ex: 50% no PIX à vista + 50% em 30 dias no Boleto).
-   - O sistema calcula automaticamente as taxas financeiras e os dias de vencimento.
-4. **Finalizar Venda (`status = concluida`):**
-   - Ao concluir a venda:
-     - O estoque de cada produto é baixado automaticamente.
-     - Títulos de contas a receber são gerados no módulo Financeiro com os prazos acordados.
+Guia prático para orientar o usuário nas operações do dia a dia. Os nomes de botões e campos são exatamente os que aparecem na tela. Se o usuário não encontrar um botão, provavelmente o papel dele não tem a permissão correspondente.
 
 ---
 
-## 📦 Fluxo 2: Reposição de Estoque e Entrada de Mercadorias
-1. **Verificar Níveis de Estoque:**
-   - Consulte os produtos com saldo abaixo do estoque mínimo.
-2. **Identificar Fornecedor e Custo:**
-   - Consulte os fornecedores vinculados ao produto para ver o melhor custo e menor prazo de entrega.
-3. **Registrar Entrada de Estoque:**
-   - Acesse Movimentações de Estoque (`POST /produtos/movimentacoes`).
-   - Crie uma movimentação com `tipo = entrada`, indicando o `produto_id`, a `quantidade` recebida e o `motivo` (ex: "Compra Fornecedor NF 1234").
-   - O saldo atual é somado imediatamente no catálogo.
-4. **Registrar Contas a Pagar :**
-   - No módulo Financeiro, lance o título de despesa correspondente à compra realizada para controle de fluxo de caixa.
+## Fluxo 1: Registrar uma venda
+1. No menu, abra **Vendas (PDV)** e clique em **Iniciar Venda**.
+2. Em **Cliente**, pesquise um cliente cadastrado ou deixe em branco para vender ao *Consumidor Final*.
+3. Em **Selecione o Produto**, busque por nome, SKU ou preço. Informe a quantidade e confira o preço unitário.
+   * A tela não permite adicionar uma quantidade maior que o saldo em estoque do produto.
+4. Se houver desconto, informe-o no **Resumo Financeiro da Venda**, no rodapé da tela: escolha **%** ou **R$** e digite o valor. O total é recalculado na hora.
+   * O campo fica disponível somente depois que há itens no pedido.
+5. Em **Selecione a Forma**, escolha a forma de pagamento e informe o **Valor a Lançar**. É possível combinar várias formas (ex.: parte em PIX, parte no cartão).
+   * Para concluir, a soma dos pagamentos precisa ser igual ao total da venda (itens menos o desconto). O resumo mostra quanto ainda **falta lançar**.
+   * Ao escolher dinheiro, a calculadora de troco mostra a diferença do valor entregue pelo cliente — o troco não entra como pagamento.
+6. Se quiser, preencha **Observações da venda**.
+7. Finalize com um dos botões:
+   * **Concluir & Emitir Venda:** a venda é concluída, o estoque é baixado e os lançamentos financeiros são criados.
+   * **Salvar em Aberto (Orçamento):** a venda fica *Em Aberto*, sem mexer em estoque nem no financeiro.
+
+## Fluxo 2: Transformar um orçamento em venda
+1. Em **Vendas (PDV)**, localize a venda com status *Em Aberto*.
+2. Clique em **Editar** (disponível somente para vendas em aberto).
+3. Ajuste itens, desconto e pagamentos, se necessário.
+4. Clique em **Concluir & Finalizar Venda** ou, para manter como orçamento, em **Salvar Alterações (Em Aberto)**.
+
+## Fluxo 3: Cancelar uma venda
+1. Em **Vendas (PDV)**, clique no botão **Cancelar Venda** da venda desejada.
+2. Se a venda estava concluída, o sistema devolve os produtos ao estoque e cancela os lançamentos financeiros gerados por ela, **inclusive os já recebidos**.
+3. Exige a permissão *Cancelar venda*.
 
 ---
 
-## 🤝 Fluxo 3: Vincular Fornecedor a um Produto
-1. Acesse o Catálogo de Produtos e selecione o produto desejado.
-2. Acesse a seção de Fornecedores do Produto (`POST /produtos/fornecedores`).
-3. Informe:
-   - `fornecedor_id`: ID da pessoa/empresa cadastrada como fornecedora.
-   - `preco_custo`: Valor cobrado por esse fornecedor.
-   - `prazo_entrega_dias`: Prazo médio de entrega em dias corridos.
-   - `observacoes`: Detalhes como lote mínimo de compra ou condições especiais.
+## Fluxo 4: Cadastrar um produto
+1. Abra **Produtos & Estoque** e clique em **Novo Produto**.
+2. Preencha **Nome do Produto**, **SKU / Código Interno**, **Unidade de Medida**, **Preço de Custo**, **Preço de Venda** e **Estoque Mínimo** (obrigatórios). Código de barras e descrição são opcionais.
+3. Salve. O produto começa com saldo zero; use o Fluxo 5 para dar entrada no estoque.
+
+## Fluxo 5: Dar entrada ou saída manual no estoque
+1. Em **Produtos & Estoque**, clique no botão **Movimentar Estoque** do produto.
+2. Escolha **entrada** (ex.: compra, reposição) ou **saída** (ex.: avaria, perda, uso interno).
+3. Informe a **Quantidade** e um **Motivo / Observação**.
+4. Clique em **Registrar Movimentação**. O saldo é atualizado na hora.
+5. Para conferir tudo o que entrou e saiu, use **Histórico de Movimentações**. As vendas também aparecem ali, com o motivo "Venda #número".
 
 ---
 
-## 💳 Fluxo 4: Baixa de Títulos Financeiros (Contas a Pagar e Receber)
-1. Acesse a lista de Títulos Financeiros (`GET /financeiros/titulos`).
-2. Filtre por status (`pendente` ou `atrasado`) e tipo (`receita` ou `despesa`).
-3. Ao receber um pagamento de cliente ou quitar uma dívida de fornecedor:
-   - Atualize o título para `status = pago` e preencha a `data_pagamento`.
-   - Lance juros ou descontos se houver divergência no valor recebido/pago.
+## Fluxo 6: Lançar uma conta a pagar ou a receber
+1. Abra **Financeiro** e clique em **Novo Lançamento**.
+2. Escolha se é **a receber (receita)** ou **a pagar (despesa)**.
+3. Preencha **Descrição do Título**, **Valor**, **Data de Vencimento** e **Categoria / Centro de Custo** (obrigatórios).
+4. Opcionalmente, informe o contato (cliente ou fornecedor), a forma de pagamento e observações.
+5. Em **Status Inicial do Lançamento**, escolha *pendente* (ainda não pago) ou *pago* (já liquidado).
+
+## Fluxo 7: Registrar um pagamento ou recebimento (dar baixa)
+1. Em **Financeiro**, localize o lançamento pendente. O filtro **Vencidos** mostra os que já passaram do vencimento.
+2. Clique em **Quitar Parcela** e confirme. O lançamento passa para *pago*.
+
+## Fluxo 8: Configurar formas de pagamento e categorias
+1. Em **Financeiro**, clique em **Configurações**.
+2. **Formas de pagamento:** informe o nome, a **Taxa Operacional (%)**, a **Taxa Fixa por Transação (R$)** e o **Prazo de Compensação (Dias)** — use 0 para dinheiro e PIX, e o prazo real da operadora para cartões e boletos.
+   * **Número de Parcelas** e **Intervalo entre Parcelas (Dias)** definem o parcelamento do repasse. Para um cartão em 4 vezes, cadastre 4 parcelas com intervalo de 30 dias: cada venda gera 4 lançamentos, um por parcela, em vez de um único valor na primeira data.
+   * Formas à vista ficam com 1 parcela, e o intervalo não se aplica.
+3. **Categorias:** informe o nome e se é de receita ou de despesa (ex.: "Vendas Balcão", "Aluguel", "Fornecedores").
 
 ---
 
-## 🔑 Fluxo 5: Esquecimento, Redefinição ou Troca de Senha de Usuário
-1. **Aviso Importante:** A plataforma NEXUS **não possui** botão de autoatendimento ("Esqueceu a Senha?") nem envio automático de links ou códigos por e-mail/SMS na tela de login.
-2. **Solicitação ao Administrador:** O usuário deve contatar diretamente um Administrador da sua empresa (tenant).
-3. **Acesso do Administrador:**
-   - O Administrador faz login no sistema e navega até o menu de **Usuários** (`/usuarios`).
-   - Localiza o usuário que precisa da nova senha e abre o formulário de edição (`PUT /usuarios/{id}`).
-4. **Definição da Nova Senha:**
-   - O Administrador digita a nova senha desejada no campo correspondente e salva as alterações.
-5. **Novo Acesso:**
-   - O usuário acessa a tela de login, informa o `identificador` da empresa, seu `email` e a nova `senha` configurada pelo Administrador.
+## Fluxo 9: Cadastrar um cliente, fornecedor ou colaborador
+1. Abra **Pessoas** e clique em **Cadastrar Pessoa**.
+2. Preencha nome, CPF/CNPJ, contato e endereço. Ao sair do campo CEP, o endereço é preenchido automaticamente.
+3. Em **Classificação Comercial**, marque *Cliente*, *Fornecedor* e/ou *Colaborador*.
+4. Para colaboradores, o administrador escolhe o **Papel de acesso**. Para dar login ao colaborador, siga o tópico de acessos e permissões.
+
+## Fluxo 10: Atualizar os dados da empresa
+1. Abra **Empresa** e clique em **Editar dados**.
+2. Ajuste nome fantasia, razão social, CNPJ, contato e endereço, e clique em **Salvar alterações**.
+3. Exige a permissão *Editar empresa*.
+
+---
+
+## Fluxo 11: Usar o assistente de IA
+1. Abra **Assistente IA** e faça a pergunta em linguagem natural, por exemplo: "quais produtos estão com estoque crítico?" ou "quanto vendemos nos últimos 30 dias?".
+2. O assistente consulta os dados reais da empresa, dentro das permissões do seu papel, e responde citando valores e nomes.
+3. As conversas ficam salvas no histórico e podem ser renomeadas ou excluídas.

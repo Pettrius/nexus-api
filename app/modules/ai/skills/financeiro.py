@@ -4,13 +4,27 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
 from app.modules.pessoas.models import Pessoa
 
+# Nenhum processo grava o status 'atrasado' automaticamente: um título vencido
+# continua 'pendente'. "Vencido" é calculado (em aberto + vencimento passado),
+# exatamente como a tela de Financeiro faz.
+STATUS_EM_ABERTO = ("pendente", "atrasado")
+
+
+def _filtro_vencidos():
+    return (
+        FinanceiroTitulo.status.in_(STATUS_EM_ABERTO),
+        FinanceiroTitulo.data_vencimento < date.today(),
+    )
+
 
 @skill(
     name="consultar_titulos_financeiros",
+    permissao=Permissao.FINANCEIRO_LER,
     description="Consulta contas a pagar (despesas) ou contas a receber (receitas), identificando títulos pendentes, quitados ou em atraso.",
     parameters={
         "type": "object",
@@ -22,8 +36,8 @@ from app.modules.pessoas.models import Pessoa
             },
             "status": {
                 "type": "string",
-                "enum": ["pendente", "atrasado", "pago", "cancelado", "todos"],
-                "description": "Status do título",
+                "enum": ["pendente", "vencido", "pago", "cancelado", "todos"],
+                "description": "Status do título. 'pendente' = todos em aberto; 'vencido' = em aberto com vencimento já passado.",
             },
             "limite": {
                 "type": "integer",
@@ -43,7 +57,11 @@ def consultar_titulos_financeiros(
 
     if tipo in ("receita", "despesa"):
         query = query.where(FinanceiroTitulo.tipo == tipo)
-    if status in ("pendente", "atrasado", "pago", "cancelado"):
+    if status in ("vencido", "atrasado"):
+        query = query.where(*_filtro_vencidos())
+    elif status == "pendente":
+        query = query.where(FinanceiroTitulo.status.in_(STATUS_EM_ABERTO))
+    elif status in ("pago", "cancelado"):
         query = query.where(FinanceiroTitulo.status == status)
 
     titulos = list(db.scalars(query.limit(limite_ajustado)).all())
@@ -56,7 +74,7 @@ def consultar_titulos_financeiros(
         forma = db.get(FormaPagamento, t.forma_pagamento_id) if t.forma_pagamento_id else None
 
         dias_diferenca = (t.data_vencimento - hoje).days if t.data_vencimento else 0
-        em_atraso = t.status != "pago" and dias_diferenca < 0
+        em_atraso = t.status in STATUS_EM_ABERTO and dias_diferenca < 0
 
         resultado.append({
             "id": t.id,
@@ -66,7 +84,7 @@ def consultar_titulos_financeiros(
             "data_vencimento": t.data_vencimento.strftime("%d/%m/%Y") if t.data_vencimento else None,
             "data_pagamento": t.data_pagamento.strftime("%d/%m/%Y") if t.data_pagamento else None,
             "status": t.status,
-            "atrasado": em_atraso,
+            "vencido": em_atraso,
             "dias_para_vencer_ou_atraso": dias_diferenca,
             "pessoa_nome": pessoa.nome if pessoa else None,
             "pessoa_telefone": pessoa.telefone if pessoa else None,
@@ -82,7 +100,8 @@ def consultar_titulos_financeiros(
 
 @skill(
     name="obter_kpis_financeiros",
-    description="Calcula o balanço e a saúde financeira geral da empresa (total a receber, total a pagar, saldo previsto e títulos atrasados).",
+    permissao=Permissao.FINANCEIRO_LER,
+    description="Calcula o balanço e a saúde financeira geral da empresa (total a receber, total a pagar, saldo previsto e títulos vencidos).",
     parameters={
         "type": "object",
         "properties": {},
@@ -92,14 +111,14 @@ def obter_kpis_financeiros(db: Session) -> dict:
     receitas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
             FinanceiroTitulo.tipo == "receita",
-            FinanceiroTitulo.status.in_(["pendente", "atrasado"]),
+            FinanceiroTitulo.status.in_(STATUS_EM_ABERTO),
         )
     ) or Decimal("0")
 
     despesas_pendentes = db.scalar(
         select(func.sum(FinanceiroTitulo.valor)).where(
             FinanceiroTitulo.tipo == "despesa",
-            FinanceiroTitulo.status.in_(["pendente", "atrasado"]),
+            FinanceiroTitulo.status.in_(STATUS_EM_ABERTO),
         )
     ) or Decimal("0")
 
@@ -115,8 +134,8 @@ def obter_kpis_financeiros(db: Session) -> dict:
         )
     ) or Decimal("0")
 
-    total_titulos_atrasados = db.scalar(
-        select(func.count(FinanceiroTitulo.id)).where(FinanceiroTitulo.status == "atrasado")
+    total_titulos_vencidos = db.scalar(
+        select(func.count(FinanceiroTitulo.id)).where(*_filtro_vencidos())
     ) or 0
 
     saldo_realizado = receitas_pagas - despesas_pagas
@@ -129,5 +148,5 @@ def obter_kpis_financeiros(db: Session) -> dict:
         "total_despesas_liquidadas": float(despesas_pagas),
         "saldo_em_caixa_realizado": float(saldo_realizado),
         "saldo_projetado_futuro": float(saldo_projetado),
-        "quantidade_titulos_atrasados": total_titulos_atrasados,
+        "quantidade_titulos_vencidos": total_titulos_vencidos,
     }

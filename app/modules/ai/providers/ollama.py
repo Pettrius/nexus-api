@@ -16,7 +16,7 @@ class OllamaProvider(BaseLLMProvider):
 
     def __init__(self, base_url: str | None = None, model_name: str | None = None, temperature: float = 0.2):
         self._base_url = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
-        self._model_name = model_name or settings.OLLAMA_MODEL or "granite4.2:8b"
+        self._model_name = model_name or settings.OLLAMA_MODEL
         self._temperature = temperature
 
     @property

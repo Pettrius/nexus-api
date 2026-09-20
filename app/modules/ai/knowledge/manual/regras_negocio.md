@@ -1,75 +1,87 @@
-# ⚖️ Regras de Negócio e Cálculos - NEXUS Gestão Comercial
+# Regras de Negócio e Cálculos do IntelliData ERP
 
-Este documento contém todas as regras operacionais e fórmulas matemáticas utilizadas na plataforma NEXUS.
-
----
-
-## 1. Cálculos de Vendas e Faturamento
-
-### 1.1. Valor Bruto dos Itens
-Para cada item da venda:
-$$\text{Subtotal do Item} = \text{Quantidade} \times \text{Preço Unitário}$$
-$$\text{Valor Sem Desconto} = \sum (\text{Subtotal dos Itens})$$
-
-### 1.2. Desconto Global
-O desconto pode ser concedido diretamente no total da venda ou rateado nos itens. O sistema valida que:
-$$\text{Desconto} \le \text{Valor Sem Desconto}$$
-
-### 1.3. Taxas de Formas de Pagamento
-Cada forma de pagamento cadastrada pode ter taxa percentual e/ou fixa:
-$$\text{Taxa de Pagamento} = (\text{Valor do Pagamento} \times \frac{\text{Taxa Percentual}}{100}) + \text{Taxa Fixa}$$
-
-### 1.4. Valor Líquido Final da Venda
-$$\text{Valor Líquido} = \text{Valor Sem Desconto} - \text{Desconto} - \text{Total de Taxas de Pagamento}$$
+Regras e fórmulas que o sistema aplica automaticamente. Use este documento para explicar ao usuário de onde vem cada valor.
 
 ---
 
-## 2. Regras de Transição de Status da Venda
+## 1. Cálculo de uma venda
 
-* **`prospecto` $\rightarrow$ `concluida`:**
-  1. Verifica se há saldo suficiente no estoque para todos os itens da venda.
-  2. Subtrai a quantidade vendida do `saldo_atual` de cada produto.
-  3. Para cada parcela/pagamento associado, gera automaticamente um `FinanceiroTitulo` com:
-     - `tipo = receita`
-     - `referencia_tipo = venda`, `referencia_id = venda.id`
-     - `status = pago` (se dias de recebimento for 0, ex: PIX/Dinheiro) ou `status = pendente` (se dias > 0, ex: Cartão/Boleto).
-     - `data_vencimento = data_venda + dias_recebimento`.
+### 1.1. Subtotal
+Para cada item: **Subtotal do item = Quantidade × Preço unitário**.
+**Subtotal da venda** = soma dos subtotais dos itens.
 
-* **`concluida` $\rightarrow$ `cancelada`:**
-  1. Estorna o saldo dos produtos no estoque somando as quantidades vendidas de volta.
-  2. Cancela os títulos financeiros associados que ainda não foram liquidados.
+### 1.2. Desconto
+O desconto é informado no fechamento da venda, no resumo financeiro, e pode ser de dois tipos:
+* **Em percentual (%):** Desconto = Subtotal × Percentual ÷ 100, arredondado ao centavo.
+* **Em reais (R$):** o valor digitado é aplicado exatamente como informado.
 
----
+**Total da venda = Subtotal − Desconto.** É esse total que o cliente paga, e a soma
+dos pagamentos precisa ser igual a ele para concluir a venda.
 
-## 3. Regras de Estoque Crítico e Reposição
+O desconto não pode ser maior que o total dos itens. Quando informado em reais, o
+sistema também guarda o percentual equivalente, que é o exibido nas listagens.
 
-* **Status Crítico:** Um produto é considerado em situação crítica quando:
-  $$\text{Saldo Atual} \le \text{Estoque Mínimo}$$
-* **Status de Alerta:** Um produto entra em nível de atenção para compra quando:
-  $$\text{Estoque Mínimo} < \text{Saldo Atual} \le \text{Estoque Mínimo} \times 1.5$$
+### 1.3. Taxas das formas de pagamento
+Cada forma de pagamento pode ter uma taxa percentual e uma taxa fixa, cobradas pela operadora:
+**Taxa de um pagamento = (Valor pago × Taxa% ÷ 100) + Taxa fixa**.
+Exemplo: R$ 100,00 no cartão de crédito com taxa de 3% e sem taxa fixa gera R$ 3,00 de taxa.
 
----
-
-## 4. Classificação e Ciclo de Vida de Títulos Financeiros
-
-* **`tipo`:**
-  - `receita`: Valores a entrar na empresa (vendas, aportes, rendimentos).
-  - `despesa`: Valores a sair da empresa (fornecedores, salários, contas operacionais).
-* **`status`:**
-  - `pendente`: Título em aberto cuja data de vencimento ainda não passou.
-  - `atrasado`: Título em aberto cuja `data_vencimento < hoje` e `status != pago`.
-  - `pago`: Título liquidado com data de pagamento registrada.
-  - `cancelado`: Título anulado por estorno ou cancelamento de venda.
+### 1.4. Valor líquido
+**Valor líquido da venda = Total da venda − soma das taxas dos pagamentos**.
+É o que efetivamente fica para a empresa. Nos detalhes da venda aparecem *Subtotal Bruto*, *Taxas Financeiras / Operadora* e *Valor Líquido da Venda*.
 
 ---
 
-## 5. Regras de Autenticação, Usuários e Gestão de Senhas
+## 2. Status da venda e seus efeitos
 
-* **Login Multi-Tenant:**
-  - Requer obrigatoriamente 3 parâmetros: `identificador` (empresa/tenant), `email` e `senha`.
-* **Segurança de Credenciais:**
-  - As senhas são protegidas por hash irreversível Bcrypt.
-* **Política de Redefinição e Esquecimento de Senhas:**
-  - O sistema **não implementa recuperação automática de senha** por e-mail ou SMS (não há botão "Esqueceu a Senha?" na tela de login nem endpoints de auto-recuperação).
-  - Toda alteração de senha deve ser efetuada manualmente pelo **Administrador da empresa (tenant)** por meio da atualização do registro do usuário (`PUT /usuarios/{usuario_id}`).
+| Status | Estoque | Financeiro |
+|---|---|---|
+| **Em Aberto** (orçamento) | Não altera | Não gera lançamentos |
+| **Concluída** | Baixa a quantidade vendida de cada produto | Gera um lançamento de receita por forma de pagamento |
+| **Cancelada** | Devolve ao estoque o que tinha sido baixado | Cancela todos os lançamentos gerados pela venda |
 
+### 2.1. Ao concluir uma venda
+* O saldo de cada produto diminui na quantidade vendida, e o histórico de movimentações registra uma saída com o motivo "Venda #número".
+* Cada pagamento vira um ou mais lançamentos de **receita** no Financeiro, conforme o parcelamento da forma de pagamento:
+  * **Valor total:** o valor pago menos a taxa da forma de pagamento.
+  * **Quantidade de lançamentos:** o número de parcelas da forma (1 quando não é parcelada).
+  * **Vencimento da 1ª parcela:** data da venda + prazo de compensação.
+  * **Demais parcelas:** somam o intervalo configurado (normalmente 30 dias) a cada uma.
+  * **Status:** *pago* apenas quando o prazo é 0 dias (ex.: dinheiro, PIX). Parcelas com prazo ficam *pendentes*.
+  * A descrição indica a parcela: "Recebimento Venda #12 (2/4)".
+* A tela de vendas não permite vender mais do que o saldo disponível em estoque.
+
+**Exemplo:** R$ 400,00 numa forma "Cartão 4x" com D+30 e intervalo de 30 dias gera
+4 lançamentos de R$ 100,00, vencendo em 30, 60, 90 e 120 dias.
+
+### 2.1.1. Divisão das parcelas
+O valor é dividido em centavos exatos e a sobra do arredondamento vai na **primeira**
+parcela: R$ 100,00 em 3x = R$ 33,34 + R$ 33,33 + R$ 33,33. A soma das parcelas sempre
+fecha com o valor recebido.
+
+### 2.2. Ao cancelar uma venda concluída
+* Os produtos voltam ao estoque (o histórico registra uma entrada com o motivo "Estorno por cancelamento da Venda #número").
+* **Todos** os lançamentos financeiros da venda passam a *cancelado*, inclusive os que já estavam pagos. Se o dinheiro já tinha sido recebido e precisa ser devolvido ao cliente, lance a devolução como uma despesa no Financeiro.
+
+### 2.3. Numeração
+Cada venda recebe um número sequencial (ex.: #15), usado nas buscas e nos motivos de movimentação.
+
+---
+
+## 3. Estoque
+* **Estoque crítico:** um produto é crítico quando **Saldo atual ≤ Estoque mínimo**. Ele fica destacado na tela de produtos e é priorizado pelo assistente nas análises de reposição.
+* **Entradas** somam ao saldo; **saídas** subtraem. As vendas geram movimentações automaticamente, e ajustes manuais são feitos em *Movimentar Estoque*.
+
+---
+
+## 4. Lançamentos financeiros (títulos)
+* **Tipo:**
+  * *Receita:* valor a receber (vendas, outras entradas).
+  * *Despesa:* valor a pagar (fornecedores, aluguel, salários, contas).
+* **Status:**
+  * *Pendente:* em aberto, ainda não pago ou recebido.
+  * *Pago:* liquidado (baixa feita em *Quitar Parcela*).
+  * *Cancelado:* anulado manualmente ou pelo cancelamento da venda de origem.
+* **Vencido:** um lançamento pendente cuja data de vencimento já passou. O status continua *pendente*; "vencido" é uma situação calculada, exibida no filtro **Vencidos** da tela de Financeiro.
+* **Saldo realizado** = receitas pagas − despesas pagas.
+* **Saldo projetado** = (receitas pagas + receitas pendentes) − (despesas pagas + despesas pendentes).
