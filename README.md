@@ -1,6 +1,6 @@
-# 🚀 Nexus - API de Gestão Comercial Multi-Tenant
+# 🚀 IntelliData - API de Gestão Comercial Multi-Tenant
 
-Backend RESTful para a plataforma de **Gestão Comercial Nexus**, desenvolvido com **FastAPI**, **SQLAlchemy 2.0**, **MySQL** e integração com **Inteligência Artificial Local (Ollama)**.
+Backend RESTful para a plataforma de **Gestão Comercial IntelliData**, desenvolvido com **FastAPI**, **SQLAlchemy 2.0**, **MySQL** e integração com **Inteligência Artificial Local (Ollama)**.
 
 ---
 

@@ -1,4 +1,4 @@
-# 🚀 Documentação Técnica da API - Nexus Gestão Comercial
+# 🚀 Documentação Técnica da API - IntelliData ERP
 
 Esta documentação foi elaborada para orientar o desenvolvimento e integração da interface Frontend (React, Next.js, Vue, etc.).
 
@@ -64,9 +64,9 @@ Retorna as informações do perfil da empresa ativa.
   ```json
   {
     "id": 1,
-    "nome": "NEXUS INFORMATICA LTDA",
+    "nome": "INTELLIDATA INFORMATICA LTDA",
     "telefone": "11999999999",
-    "email": "contato@nexusinfo.com",
+    "email": "contato@intellidata.com.br",
     "logradouro": "Rua Exemplo, 123",
     "cidade": "Sao Paulo",
     "estado": "SP",
@@ -82,9 +82,9 @@ Cadastra os dados da empresa (geralmente executado na inicialização).
 * **Request Body:**
   ```json
   {
-    "nome": "NEXUS INFORMATICA LTDA",
+    "nome": "INTELLIDATA INFORMATICA LTDA",
     "telefone": "11999999999",
-    "email": "contato@nexusinfo.com",
+    "email": "contato@intellidata.com.br",
     "logradouro": "Rua Exemplo, 123",
     "cidade": "Sao Paulo",
     "estado": "SP",
@@ -309,7 +309,7 @@ Conversa com o assistente virtual do sistema para dúvidas comerciais/operaciona
     "contexto_adicional": "Opcional: contexto da tela atual ou notas extras",
     "historico": [
       { "role": "user", "content": "Olá, quem é você?" },
-      { "role": "assistant", "content": "Sou o assistente oficial do Nexus Gestão Comercial!" }
+      { "role": "assistant", "content": "Sou o assistente oficial do IntelliData ERP!" }
     ]
   }
   ```
@@ -319,46 +319,5 @@ Conversa com o assistente virtual do sistema para dúvidas comerciais/operaciona
     "resposta": "Atualmente temos 2 produtos com estoque crítico: Monitor LG (saldo 2 un, mínimo 5) e Teclado Mecânico...",
     "modelo": "gemma4:e4b",
     "status": "sucesso"
-  }
-  ```
-
----
-
-### 🔹 `POST /ai/insights-vendas`
-Gera um parecer executivo automático com base nos dados reais de faturamento, vendas e contas a pagar/receber da empresa.
-
-* **Headers:** `Authorization: Bearer <access_token>`
-* **Response (200 OK):**
-  ```json
-  {
-    "resumo_executivo": "A empresa apresentou um faturamento bruto saudável de R$ 45.000,00...",
-    "analise_detalhada": "1. RESUMO EXECUTIVO...\n2. PONTOS DE ATENÇÃO...",
-    "modelo": "gemma4:e4b",
-    "data_geracao": "2026-07-28T22:40:00"
-  }
-  ```
-
----
-
-### 🔹 `POST /ai/sugestoes-estoque`
-Analisa o estoque atual contra o estoque mínimo cadastrado e gera um plano preditivo de reposição com justificativa da IA.
-
-* **Headers:** `Authorization: Bearer <access_token>`
-* **Response (200 OK):**
-  ```json
-  {
-    "itens_analisados": 20,
-    "itens_criticos": [
-      {
-        "produto_id": 4,
-        "produto_nome": "Monitor LG 29 Ultrawide",
-        "saldo_atual": 2.0,
-        "estoque_minimo": 5.0,
-        "status_critico": true,
-        "sugestao_ia": "CRÍTICO: Saldo (2.0) atingiu o limite mínimo (5.0). Solicitar pedido de compra urgente ao fornecedor."
-      }
-    ],
-    "parecer_geral_ia": "Atenção especial para o setor de Monitores e Periféricos...",
-    "modelo": "gemma4:e4b"
   }
   ```
