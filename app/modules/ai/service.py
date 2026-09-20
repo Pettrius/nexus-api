@@ -1,7 +1,8 @@
 """Serviço de Orquestração do Agente de IA com Loop ReAct e Execução de Skills."""
 import json
 import logging
-from typing import Iterator
+from collections.abc import Iterator
+
 from sqlalchemy.orm import Session
 
 from app.core.authz import AcessoUsuario
@@ -73,7 +74,7 @@ def chat_com_assistente(
         else skill_registry.get_ollama_tools_payload(acesso)
     )
 
-    for step in range(max_steps):
+    for _ in range(max_steps):
         turn_result = llm.generate_turn(messages=messages, tools=tools)
 
         if not turn_result.has_tool_calls:
@@ -233,7 +234,7 @@ def processar_chat_stream(
 
     try:
         # 3. Resolução de Tools
-        for step in range(max_steps):
+        for _ in range(max_steps):
             turn_result = llm.generate_turn(messages=messages, tools=tools)
 
             if not turn_result.has_tool_calls:

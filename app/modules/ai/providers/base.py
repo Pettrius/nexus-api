@@ -1,7 +1,8 @@
 """Interface abstrata base para provedores de Modelos de Linguagem (LLM) com suporte a Function Calling."""
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any
 
 
 @dataclass

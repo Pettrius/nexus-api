@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, Field
 
+from pydantic import BaseModel, Field
 
 PROMPT_MAX_CARACTERES = 8000
 CONTEXTO_MAX_CARACTERES = 4000

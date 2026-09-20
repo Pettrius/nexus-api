@@ -1,7 +1,9 @@
 """Provedor para a API oficial do Google Gemini com suporte a Function Calling."""
 import json
 import logging
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any
+
 import httpx
 from fastapi import HTTPException, status
 
@@ -208,8 +210,10 @@ class GeminiProvider(BaseLLMProvider):
         for model in models_to_try:
             url = f"{API_BASE}/{model}:streamGenerateContent?alt=sse"
             try:
-                with httpx.Client(timeout=90.0) as client:
-                    with client.stream("POST", url, json=payload, headers=self._headers) as response:
+                with (
+                    httpx.Client(timeout=90.0) as client,
+                    client.stream("POST", url, json=payload, headers=self._headers) as response,
+                ):
                         if response.status_code == 200:
                             for line in response.iter_lines():
                                 line = line.strip()

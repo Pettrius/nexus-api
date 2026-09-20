@@ -77,7 +77,7 @@ def refresh(body: RefreshRequest, catalog: Session = Depends(get_catalog_session
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token inválido ou expirado",
-        )
+        ) from None
 
     if payload.get("type") != "refresh":
         raise HTTPException(

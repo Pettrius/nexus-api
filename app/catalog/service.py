@@ -1,4 +1,5 @@
 import re
+
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -9,7 +10,6 @@ from app.catalog.schemas import (
     TenantProvisionResponse,
     TenantRead,
 )
-from app.config import settings
 from app.core.permissions import PAPEIS_PADRAO
 from app.core.security import encrypt_db_password, hash_password
 from app.core.validators import limpar_numeros
@@ -112,7 +112,7 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         from app.database.catalog import engine as catalog_engine
         with catalog_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.execute(text(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"))
-    except Exception as e:
+    except Exception:
         # Se for o mesmo banco ou sem permissão de DDL global, tenta seguir
         pass
 

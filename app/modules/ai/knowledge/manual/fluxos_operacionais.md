@@ -8,7 +8,7 @@ Guia prático para orientar o usuário nas operações do dia a dia. Os nomes de
 1. No menu, abra **Vendas (PDV)** e clique em **Iniciar Venda**.
 2. Em **Cliente**, pesquise um cliente cadastrado ou deixe em branco para vender ao *Consumidor Final*.
 3. Em **Selecione o Produto**, busque por nome, SKU ou preço. Informe a quantidade e confira o preço unitário.
-   * A tela não permite adicionar uma quantidade maior que o saldo em estoque do produto.
+   * Não é possível vender acima do saldo em estoque: a tela bloqueia ao adicionar, e o sistema recusa ao concluir.
 4. Se houver desconto, informe-o no **Resumo Financeiro da Venda**, no rodapé da tela: escolha **%** ou **R$** e digite o valor. O total é recalculado na hora.
    * O campo fica disponível somente depois que há itens no pedido.
 5. Em **Selecione a Forma**, escolha a forma de pagamento e informe o **Valor a Lançar**. É possível combinar várias formas (ex.: parte em PIX, parte no cartão).

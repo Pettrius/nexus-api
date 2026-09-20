@@ -1,15 +1,17 @@
-"""Módulo de Skills (Ferramentas de Agente) da IA IntelliData."""
+"""Módulo de Skills (Ferramentas de Agente) da IA IntelliData.
+
+Os imports abaixo existem pelo efeito colateral: cada módulo registra as
+suas skills no `skill_registry` ao ser importado.
+"""
+import app.modules.ai.skills.analise  # noqa: F401
+import app.modules.ai.skills.analise_clientes  # noqa: F401
+import app.modules.ai.skills.analise_financeira  # noqa: F401
+import app.modules.ai.skills.financeiro  # noqa: F401
+import app.modules.ai.skills.knowledge  # noqa: F401
+import app.modules.ai.skills.pessoas  # noqa: F401
+import app.modules.ai.skills.produtos  # noqa: F401
+import app.modules.ai.skills.vendas  # noqa: F401
 from app.modules.ai.skills.base import SkillDefinition, skill
 from app.modules.ai.skills.registry import SkillRegistry, skill_registry
-
-# Importa os módulos para auto-registro
-import app.modules.ai.skills.produtos
-import app.modules.ai.skills.vendas
-import app.modules.ai.skills.financeiro
-import app.modules.ai.skills.pessoas
-import app.modules.ai.skills.knowledge
-import app.modules.ai.skills.analise
-import app.modules.ai.skills.analise_clientes
-import app.modules.ai.skills.analise_financeira
 
 __all__ = ["SkillDefinition", "skill", "SkillRegistry", "skill_registry"]

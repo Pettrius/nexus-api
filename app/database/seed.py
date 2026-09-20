@@ -7,12 +7,11 @@ Uso:
 
 from sqlalchemy import create_engine, text
 
+from app.catalog.models import Tenant
 from app.config import settings
 from app.core.security import hash_password
 from app.database.provisioning import create_catalog_tables, create_tenant_tables
-from app.catalog.models import Tenant
 from app.modules.pessoas.models import Pessoa, Role, Usuario
-
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 

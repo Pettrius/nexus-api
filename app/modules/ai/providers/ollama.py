@@ -1,7 +1,9 @@
 """Provedor para inferência de IA local via Ollama com suporte a Tool Calling."""
 import json
 import logging
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any
+
 import httpx
 from fastapi import HTTPException, status
 
@@ -132,7 +134,7 @@ class OllamaProvider(BaseLLMProvider):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Não foi possível conectar ao Ollama em {self._base_url}. Verifique se o serviço do Ollama está rodando no computador.",
-            )
+            ) from exc
 
     def generate(self, messages: list[dict]) -> str:
         res = self.generate_turn(messages=messages, tools=None)
@@ -152,8 +154,10 @@ class OllamaProvider(BaseLLMProvider):
             },
         }
         try:
-            with httpx.Client(timeout=300.0) as client:
-                with client.stream("POST", url, json=payload) as response:
+            with (
+                httpx.Client(timeout=300.0) as client,
+                client.stream("POST", url, json=payload) as response,
+            ):
                     if response.status_code != 200:
                         yield f"\n[Erro no Ollama: {response.status_code}]"
                         return

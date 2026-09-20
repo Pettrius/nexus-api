@@ -1,11 +1,13 @@
+import contextlib
 from datetime import datetime
+
 import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.security import encrypt_secret_text, decrypt_secret_text
+from app.core.security import decrypt_secret_text, encrypt_secret_text
 from app.modules.ai.models import AIConfiguracao
 from app.modules.ai.schemas import AIConfiguracaoUpdate
 
@@ -80,10 +82,8 @@ def test_gemini_key(api_key: str) -> dict:
                 }
             else:
                 err_msg = resp.text
-                try:
+                with contextlib.suppress(Exception):
                     err_msg = resp.json().get("error", {}).get("message", resp.text)
-                except Exception:
-                    pass
                 return {
                     "valida": False,
                     "mensagem": f"Erro de validação: {err_msg}",
@@ -182,7 +182,7 @@ def get_available_providers(db: Session | None = None) -> dict:
 
     provedor_padrao = "gemini" if gemini_disponivel else "ollama"
     modelo_gemini_padrao = settings.GEMINI_MODEL
-    
+
     # Se o modelo padrão configurado não estiver instalado, seleciona o primeiro instalado
     modelo_ollama_padrao = settings.OLLAMA_MODEL
     if ollama_modelos_instalados and modelo_ollama_padrao not in ollama_modelos_instalados:
@@ -249,7 +249,7 @@ def test_ollama_connection(ollama_url: str | None = None) -> dict:
                     "mensagem": f"O servidor respondeu com status {resp.status_code}: {resp.text[:120]}",
                     "modelos_disponiveis": [],
                 }
-    except Exception as exc:
+    except Exception:
         return {
             "online": False,
             "mensagem": f"Não foi possível conectar ao servidor Ollama em {target_url}. Verifique se o serviço está em execução.",

@@ -1,4 +1,5 @@
 from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -6,10 +7,16 @@ from app.core.deps import CurrentUser, get_tenant_session, require_permission
 from app.core.permissions import Permissao
 from app.modules.financeiros import service
 from app.modules.financeiros.schemas import (
-    CategoriaCreate, CategoriaRead, CategoriaUpdate,
-    FormaPagamentoCreate, FormaPagamentoRead, FormaPagamentoUpdate,
+    CategoriaCreate,
+    CategoriaRead,
+    CategoriaUpdate,
+    FormaPagamentoCreate,
+    FormaPagamentoRead,
+    FormaPagamentoUpdate,
     ResumoFinanceiro,
-    TituloCreate, TituloRead, TituloUpdate,
+    TituloCreate,
+    TituloRead,
+    TituloUpdate,
 )
 
 router = APIRouter(tags=["Financeiro"])

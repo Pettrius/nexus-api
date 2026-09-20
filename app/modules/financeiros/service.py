@@ -1,5 +1,6 @@
-from decimal import Decimal
 from datetime import date
+from decimal import Decimal
+
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -7,11 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
 from app.modules.financeiros.schemas import (
-    CategoriaCreate, CategoriaUpdate,
-    FormaPagamentoCreate, FormaPagamentoUpdate,
-    TituloCreate, TituloUpdate,
+    CategoriaCreate,
+    CategoriaUpdate,
+    FormaPagamentoCreate,
+    FormaPagamentoUpdate,
+    TituloCreate,
+    TituloUpdate,
 )
-
 
 # ── FormaPagamento ───────────────────────────────────────────────────────────
 
@@ -54,8 +57,8 @@ def delete_forma_pagamento(db: Session, fp: FormaPagamento) -> None:
     try:
         db.delete(fp)
         db.commit()
-    except IntegrityError:
-        raise _erro_em_uso(db, "esta forma de pagamento", "vendas ou lançamentos financeiros")
+    except IntegrityError as exc:
+        raise _erro_em_uso(db, "esta forma de pagamento", "vendas ou lançamentos financeiros") from exc
 
 
 # ── CategoriaFinanceira ─────────────────────────────────────────────────────
@@ -88,8 +91,8 @@ def delete_categoria(db: Session, cat: CategoriaFinanceira) -> None:
     try:
         db.delete(cat)
         db.commit()
-    except IntegrityError:
-        raise _erro_em_uso(db, "esta categoria", "lançamentos financeiros")
+    except IntegrityError as exc:
+        raise _erro_em_uso(db, "esta categoria", "lançamentos financeiros") from exc
 
 
 # ── FinanceiroTitulo ─────────────────────────────────────────────────────────

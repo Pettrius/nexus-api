@@ -19,9 +19,11 @@ from sqlalchemy.pool import StaticPool
 # schema do teste depende de quais módulos já foram importados, e rodar um
 # arquivo de teste isolado falha com "no such table".
 import app.database.registry  # noqa: F401
+from app.catalog.models import Tenant
 from app.core.authz import invalidar_tudo
 from app.core.permissions import PAPEIS_PADRAO
 from app.core.security import hash_password
+from app.database.catalog import CatalogBase
 from app.database.tenant import TenantBase
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 
@@ -82,3 +84,70 @@ def criar_funcionario(db, nome: str, role: Role | None, ativo: bool = True,
     db.commit()
     db.refresh(usuario)
     return usuario
+
+
+def _engine_memoria():
+    """SQLite em memória compartilhado entre threads (o TestClient usa outra)."""
+    return create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+
+@pytest.fixture
+def catalog_db():
+    """Banco de catálogo (tenants) em memória."""
+    engine = _engine_memoria()
+    CatalogBase.metadata.create_all(bind=engine)
+    sessao = sessionmaker(bind=engine, expire_on_commit=False)()
+    try:
+        yield sessao
+    finally:
+        sessao.close()
+
+
+@pytest.fixture
+def tenant(catalog_db):
+    """Tenant de teste registrado no catálogo, apontando para o banco do tenant."""
+    registro = Tenant(
+        id=TENANT_ID_TESTE,
+        identificador="demo",
+        nome="Empresa de Teste",
+        db_host="localhost",
+        db_port=3306,
+        db_name="tenant_de_teste",
+        ativo=True,
+        is_platform_admin=False,
+    )
+    catalog_db.add(registro)
+    catalog_db.commit()
+    return registro
+
+
+@pytest.fixture
+def cliente_api(db, catalog_db, tenant, monkeypatch):
+    """TestClient com catálogo e banco do tenant apontados para a memória.
+
+    O login resolve o tenant no catálogo e abre sessão no banco da empresa; aqui
+    os dois passam a ser os bancos em memória dos testes, sem tocar em MySQL.
+    """
+    from fastapi.testclient import TestClient
+
+    from app.core.deps import get_tenant_session
+    from app.database.catalog import get_catalog_session
+    from app.main import app
+    from app.modules.auth import router as auth_router
+
+    # O login abre a sessão do tenant pelo sessionmaker e a fecha no fim; os
+    # demais endpoints a recebem pela dependency. Damos ao login uma sessão
+    # própria sobre o mesmo banco, como em produção — compartilhar a sessão do
+    # teste faria o close() do endpoint desanexar os objetos do próprio teste.
+    sessao_do_login = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    monkeypatch.setattr(auth_router, "get_tenant_sessionmaker", lambda _tenant: sessao_do_login)
+    app.dependency_overrides[get_catalog_session] = lambda: catalog_db
+    app.dependency_overrides[get_tenant_session] = lambda: db
+    try:
+        yield TestClient(app, raise_server_exceptions=False)
+    finally:
+        app.dependency_overrides.clear()

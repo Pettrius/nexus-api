@@ -18,18 +18,17 @@ from decimal import Decimal
 
 from sqlalchemy import create_engine, text
 
+from app.catalog.models import Tenant
 from app.config import settings
 from app.core.permissions import PERMISSOES_VENDEDOR, Permissao
 from app.core.security import hash_password
 from app.database.provisioning import create_catalog_tables, create_tenant_tables
-from app.catalog.models import Tenant
+from app.modules.ai.models import AIConfiguracao
 from app.modules.empresa.models import Empresa
+from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
 from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
-from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
-from app.modules.ai.models import AIConfiguracao
-
 
 # ── Helpers de Conexão e Banco ────────────────────────────────────────────────
 
@@ -60,10 +59,10 @@ def _random_date(start: datetime, end: datetime) -> datetime:
 
 def _gen_cpf():
     n = [random.randint(0, 9) for _ in range(9)]
-    d1 = sum(x * y for x, y in zip(n, range(10, 1, -1))) % 11
+    d1 = sum(x * y for x, y in zip(n, range(10, 1, -1), strict=False)) % 11
     d1 = 0 if d1 < 2 else 11 - d1
     n.append(d1)
-    d2 = sum(x * y for x, y in zip(n, range(11, 1, -1))) % 11
+    d2 = sum(x * y for x, y in zip(n, range(11, 1, -1), strict=False)) % 11
     d2 = 0 if d2 < 2 else 11 - d2
     n.append(d2)
     return "".join(map(str, n))
@@ -72,11 +71,11 @@ def _gen_cpf():
 def _gen_cnpj():
     n = [random.randint(0, 9) for _ in range(8)] + [0, 0, 0, 1]
     v1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-    d1 = sum(x * y for x, y in zip(n, v1)) % 11
+    d1 = sum(x * y for x, y in zip(n, v1, strict=False)) % 11
     d1 = 0 if d1 < 2 else 11 - d1
     n.append(d1)
     v2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-    d2 = sum(x * y for x, y in zip(n, v2)) % 11
+    d2 = sum(x * y for x, y in zip(n, v2, strict=False)) % 11
     d2 = 0 if d2 < 2 else 11 - d2
     n.append(d2)
     return "".join(map(str, n))
@@ -323,7 +322,7 @@ def run_seed() -> None:
 
         # Clientes
         clientes = []
-        for c_nome, c_doc, c_email, c_tel, c_cid, c_uf, c_is_pf in CLIENTES_DADOS:
+        for c_nome, c_doc, c_email, c_tel, _c_cid, _c_uf, _c_is_pf in CLIENTES_DADOS:
             cli = Pessoa(
                 nome=c_nome,
                 cpf_cnpj=c_doc,
@@ -410,9 +409,7 @@ def run_seed() -> None:
         total_vendas_gerar = 160
         numero_venda_seq = 1001
 
-        vendas_concluidas_list = []
-
-        for i in range(total_vendas_gerar):
+        for _ in range(total_vendas_gerar):
             # Distribui vendas com maior concentração nos últimos 30 dias
             if random.random() < 0.65:
                 # 65% das vendas nos últimos 30 dias

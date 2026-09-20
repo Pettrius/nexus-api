@@ -6,7 +6,11 @@ from app.core.deps import CurrentUser, get_current_access, get_tenant_session, r
 from app.core.permissions import Permissao
 from app.modules.vendas import service
 from app.modules.vendas.schemas import (
-    ItemVendaRead, VendaCreate, VendaRead, VendaUpdate, VendaPagamentoRead,
+    ItemVendaRead,
+    VendaCreate,
+    VendaPagamentoRead,
+    VendaRead,
+    VendaUpdate,
 )
 
 router = APIRouter(prefix="/vendas", tags=["Vendas"])
@@ -84,12 +88,12 @@ def update_venda(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Venda nao encontrada")
 
     # Cancelar estorna estoque e financeiro: exige permissão própria, além de editar.
-    if body.status == "cancelada" and venda.status != "cancelada":
-        if not acesso.pode(Permissao.VENDAS_CANCELAR):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Seu perfil de acesso não permite cancelar vendas.",
-            )
+    cancelando = body.status == "cancelada" and venda.status != "cancelada"
+    if cancelando and not acesso.pode(Permissao.VENDAS_CANCELAR):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seu perfil de acesso não permite cancelar vendas.",
+        )
 
     return service.update_venda(db, venda, body, usuario_id=_user.id)
 

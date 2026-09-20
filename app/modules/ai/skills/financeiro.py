@@ -1,6 +1,7 @@
 """Skills do Agente de IA para análise financeira, fluxo de caixa e títulos."""
 from datetime import date
 from decimal import Decimal
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 

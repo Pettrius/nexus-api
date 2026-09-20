@@ -79,7 +79,7 @@ def resolver_periodo(
             inicio = date.fromisoformat(data_inicio) if data_inicio else hoje
             fim = date.fromisoformat(data_fim) if data_fim else hoje
         except ValueError:
-            raise ValueError("Datas devem estar no formato AAAA-MM-DD (ex: 2026-08-01).")
+            raise ValueError("Datas devem estar no formato AAAA-MM-DD (ex: 2026-08-01).") from None
         if inicio > fim:
             raise ValueError("A data inicial não pode ser posterior à data final.")
         return Periodo(inicio, fim, _rotulo(inicio, fim))

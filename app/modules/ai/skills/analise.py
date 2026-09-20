@@ -4,7 +4,6 @@ Diferente das skills de consulta, estas respondem "quanto sobra" e "melhorou ou
 piorou". Toda conta é feita em SQL: entregar linhas para o modelo somar produz
 respostas erradas com aparência de certeza.
 """
-from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session

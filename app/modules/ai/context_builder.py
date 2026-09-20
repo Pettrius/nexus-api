@@ -1,6 +1,7 @@
 """Construção de System Prompt e Contexto para o Agente de IA com Skills."""
 import logging
 from datetime import datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 

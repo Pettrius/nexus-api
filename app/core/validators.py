@@ -27,10 +27,7 @@ def validar_cpf(cpf: str) -> bool:
     soma = sum(int(numeros[i]) * (11 - i) for i in range(10))
     resto = (soma * 10) % 11
     digito2 = 0 if resto == 10 or resto == 11 else resto
-    if digito2 != int(numeros[10]):
-        return False
-
-    return True
+    return digito2 == int(numeros[10])
 
 
 def validar_cnpj(cnpj: str) -> bool:
@@ -52,10 +49,7 @@ def validar_cnpj(cnpj: str) -> bool:
     soma2 = sum(int(numeros[i]) * pesos2[i] for i in range(13))
     resto2 = soma2 % 11
     digito2 = 0 if resto2 < 2 else 11 - resto2
-    if digito2 != int(numeros[13]):
-        return False
-
-    return True
+    return digito2 == int(numeros[13])
 
 
 def validar_cpf_cnpj(doc: str | None) -> bool:
@@ -92,9 +86,7 @@ def validar_telefone(telefone: str | None) -> bool:
     if ddd < 11 or ddd > 99:
         return False
     # Celular com 11 digitos deve comecar com 9 no terceiro digito
-    if len(numeros) == 11 and numeros[2] != '9':
-        return False
-    return True
+    return not (len(numeros) == 11 and numeros[2] != '9')
 
 
 def validar_cep(cep: str | None) -> bool:

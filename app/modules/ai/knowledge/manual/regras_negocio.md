@@ -49,7 +49,7 @@ Exemplo: R$ 100,00 no cartão de crédito com taxa de 3% e sem taxa fixa gera R$
   * **Demais parcelas:** somam o intervalo configurado (normalmente 30 dias) a cada uma.
   * **Status:** *pago* apenas quando o prazo é 0 dias (ex.: dinheiro, PIX). Parcelas com prazo ficam *pendentes*.
   * A descrição indica a parcela: "Recebimento Venda #12 (2/4)".
-* A tela de vendas não permite vender mais do que o saldo disponível em estoque.
+* **O sistema não permite concluir uma venda com estoque insuficiente.** A verificação é feita ao concluir, somando as quantidades do mesmo produto, e a venda inteira é recusada indicando os produtos em falta e o saldo disponível. Orçamentos em aberto não são afetados, porque não baixam estoque.
 
 **Exemplo:** R$ 400,00 numa forma "Cartão 4x" com D+30 e intervalo de 30 dias gera
 4 lançamentos de R$ 100,00, vencendo em 30, 60, 90 e 120 dias.

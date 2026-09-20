@@ -2,7 +2,6 @@ from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from fastapi import HTTPException, status
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -48,9 +47,68 @@ def _proximo_numero_venda(db: Session) -> int:
     return (max_num or 0) + 1
 
 
-def _baixar_estoque_venda(db: Session, venda: Venda, itens: list[ItemVenda], usuario_id: int | None = None) -> None:
+def _quantidade(valor) -> str:
+    """Formata quantidade sem zeros à toa: 5.000 vira "5", 2.500 vira "2.5"."""
+    texto = f"{valor:f}"
+    if "." in texto:
+        texto = texto.rstrip("0").rstrip(".")
+    return texto or "0"
+
+
+def _carregar_produtos_travados(db: Session, produto_ids: list[int]) -> dict[int, Produto]:
+    """Carrega os produtos bloqueando as linhas até o fim da transação.
+
+    Sem a trava, duas vendas simultâneas do mesmo produto leem o mesmo saldo,
+    ambas passam na validação e o estoque fica negativo. (No SQLite dos testes o
+    FOR UPDATE é ignorado; a validação continua valendo.)
+    """
+    if not produto_ids:
+        return {}
+    produtos = db.scalars(
+        select(Produto).where(Produto.id.in_(produto_ids)).with_for_update()
+    ).all()
+    return {p.id: p for p in produtos}
+
+
+def _validar_estoque_disponivel(db: Session, itens: list[ItemVenda]) -> dict[int, Produto]:
+    """Confere o saldo antes de baixar, e devolve os produtos já travados.
+
+    A regra existia apenas na tela de vendas: uma chamada direta à API deixava o
+    saldo negativo. Valida tudo antes de alterar qualquer coisa, para a venda não
+    ser aplicada pela metade e o erro citar todos os problemas de uma vez.
+    """
+    necessario: dict[int, Decimal] = {}
     for item in itens:
-        produto = db.get(Produto, item.produto_id)
+        necessario[item.produto_id] = necessario.get(item.produto_id, Decimal("0")) + item.quantidade
+
+    produtos = _carregar_produtos_travados(db, list(necessario))
+
+    faltantes = []
+    for produto_id, quantidade in necessario.items():
+        produto = produtos.get(produto_id)
+        if produto is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Produto #{produto_id} não encontrado no catálogo.",
+            )
+        if produto.saldo_atual < quantidade:
+            faltantes.append(
+                f"'{produto.nome}' (pedido: {_quantidade(quantidade)}, "
+                f"disponível: {_quantidade(produto.saldo_atual)})"
+            )
+
+    if faltantes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Estoque insuficiente para concluir a venda: " + "; ".join(faltantes) + ".",
+        )
+    return produtos
+
+
+def _baixar_estoque_venda(db: Session, venda: Venda, itens: list[ItemVenda], usuario_id: int | None = None) -> None:
+    produtos = _validar_estoque_disponivel(db, itens)
+    for item in itens:
+        produto = produtos.get(item.produto_id)
         if produto is not None:
             produto.saldo_atual -= item.quantidade
             mov = MovimentacaoEstoque(

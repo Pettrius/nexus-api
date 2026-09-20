@@ -64,14 +64,18 @@ def buscar_pessoas(
     resultado = []
     for p in pessoas:
         tipos = []
-        if p.is_cliente: tipos.append("Cliente")
-        if p.is_fornecedor: tipos.append("Fornecedor")
-        if p.is_funcionario: tipos.append("Funcionário")
+        if p.is_cliente:
+            tipos.append("Cliente")
+        if p.is_fornecedor:
+            tipos.append("Fornecedor")
+        if p.is_funcionario:
+            tipos.append("Funcionário")
 
         role_nome = None
         if p.role_id:
             role = db.get(Role, p.role_id)
-            if role: role_nome = role.nome
+            if role:
+                role_nome = role.nome
 
         cidade_uf = None
         if p.cidade:
@@ -115,14 +119,18 @@ def detalhar_pessoa(db: Session, pessoa_id: int) -> dict:
         return {"erro": f"Pessoa com ID {pessoa_id} não encontrada."}
 
     tipos = []
-    if p.is_cliente: tipos.append("Cliente")
-    if p.is_fornecedor: tipos.append("Fornecedor")
-    if p.is_funcionario: tipos.append("Funcionário")
+    if p.is_cliente:
+        tipos.append("Cliente")
+    if p.is_fornecedor:
+        tipos.append("Fornecedor")
+    if p.is_funcionario:
+        tipos.append("Funcionário")
 
     role_nome = None
     if p.role_id:
         role = db.get(Role, p.role_id)
-        if role: role_nome = role.nome
+        if role:
+            role_nome = role.nome
 
     endereco_formatado = None
     if p.logradouro or p.cidade or p.cep:

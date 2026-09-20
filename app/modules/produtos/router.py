@@ -5,9 +5,13 @@ from app.core.deps import CurrentUser, get_tenant_session, require_permission
 from app.core.permissions import Permissao
 from app.modules.produtos import service
 from app.modules.produtos.schemas import (
-    MovimentacaoCreate, MovimentacaoRead,
-    ProdutoCreate, ProdutoRead, ProdutoUpdate,
-    ProdutoFornecedorCreate, ProdutoFornecedorRead,
+    MovimentacaoCreate,
+    MovimentacaoRead,
+    ProdutoCreate,
+    ProdutoFornecedorCreate,
+    ProdutoFornecedorRead,
+    ProdutoRead,
+    ProdutoUpdate,
 )
 
 router = APIRouter(tags=["Produtos"])

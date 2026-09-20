@@ -2,10 +2,10 @@
 
 from sqlalchemy import select
 
+import app.database.registry  # noqa: F401
 from app.catalog.models import Tenant
 from app.database.catalog import SessionLocal
 from app.database.tenant import TenantBase, get_tenant_engine
-import app.database.registry  # noqa: F401
 
 
 def migrate_ai_tables():

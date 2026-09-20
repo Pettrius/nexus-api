@@ -21,7 +21,8 @@ from app.core.permissions import (
     PERMISSOES_VENDEDOR,
     Permissao,
 )
-from app.database.catalog import SessionLocal, engine as catalog_engine
+from app.database.catalog import SessionLocal
+from app.database.catalog import engine as catalog_engine
 from app.database.tenant import get_tenant_engine
 
 NOMES_ADMIN = {"admin", "administrador", "administrator", "superadmin", "master"}

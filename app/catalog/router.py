@@ -9,7 +9,7 @@ from app.catalog.schemas import (
     TenantRead,
     TenantStatusUpdate,
 )
-from app.core.deps import CurrentUser, get_current_user, require_super_tenant
+from app.core.deps import CurrentUser, require_super_tenant
 from app.database.catalog import get_catalog_session
 
 router = APIRouter(prefix="/tenants", tags=["Tenants & Empresas"])
@@ -26,12 +26,12 @@ def provision_tenant(
     try:
         return service.provision_tenant(catalog, body)
     except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err)) from err
     except Exception as err:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erro ao provisionar empresa: {str(err)}",
-        )
+        ) from err
 
 
 @router.get("/", response_model=list[TenantRead])

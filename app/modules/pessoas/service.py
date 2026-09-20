@@ -7,11 +7,14 @@ from app.core.permissions import permissao_valida
 from app.core.security import hash_password
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.pessoas.schemas import (
-    PessoaCreate, PessoaUpdate,
-    RoleCreate, RoleRead, RoleUpdate,
-    UsuarioCreate, UsuarioUpdate,
+    PessoaCreate,
+    PessoaUpdate,
+    RoleCreate,
+    RoleRead,
+    RoleUpdate,
+    UsuarioCreate,
+    UsuarioUpdate,
 )
-
 
 # ── Role ─────────────────────────────────────────────────────────────────────
 
@@ -299,12 +302,11 @@ def update_usuario(db: Session, usuario: Usuario, data: UsuarioUpdate) -> Usuari
     updates = data.model_dump(exclude_unset=True)
 
     novo_email = updates.get("email")
-    if novo_email and novo_email != usuario.email:
-        if get_usuario_por_email(db, novo_email):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Este e-mail de login já está em uso por outro usuário.",
-            )
+    if novo_email and novo_email != usuario.email and get_usuario_por_email(db, novo_email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este e-mail de login já está em uso por outro usuário.",
+        )
 
     if updates.get("ativo") is False:
         pessoa = db.get(Pessoa, usuario.pessoa_id)

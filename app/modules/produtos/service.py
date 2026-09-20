@@ -1,13 +1,14 @@
-from sqlalchemy import select, or_
+from fastapi import HTTPException, status
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
 from app.modules.produtos.schemas import (
     MovimentacaoCreate,
-    ProdutoCreate, ProdutoUpdate,
+    ProdutoCreate,
     ProdutoFornecedorCreate,
+    ProdutoUpdate,
 )
-
 
 # ── Produto ──────────────────────────────────────────────────────────────────
 
@@ -90,8 +91,37 @@ def list_movimentacoes(db: Session, produto_id: int, skip: int = 0, limit: int =
     ).all())
 
 
+def _quantidade(valor) -> str:
+    """Formata quantidade sem zeros à toa: 5.000 vira "5", 2.500 vira "2.5"."""
+    texto = f"{valor:f}"
+    if "." in texto:
+        texto = texto.rstrip("0").rstrip(".")
+    return texto or "0"
+
+
 def create_movimentacao(db: Session, data: MovimentacaoCreate, usuario_id: int | None = None) -> MovimentacaoEstoque:
     """Registra movimentacao e atualiza saldo do produto."""
+    # Trava a linha do produto: sem isso, duas saídas simultâneas leem o mesmo
+    # saldo e as duas passam, deixando o estoque negativo.
+    produto = db.scalar(
+        select(Produto).where(Produto.id == data.produto_id).with_for_update()
+    )
+    if produto is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Produto #{data.produto_id} não encontrado.",
+        )
+
+    if data.tipo_movimentacao == "saida" and produto.saldo_atual < data.quantidade:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Saída maior que o saldo em estoque de '{produto.nome}' "
+                f"(pedido: {_quantidade(data.quantidade)}, "
+                f"disponível: {_quantidade(produto.saldo_atual)})."
+            ),
+        )
+
     mov = MovimentacaoEstoque(
         **data.model_dump(),
         usuario_id=usuario_id,
@@ -99,12 +129,10 @@ def create_movimentacao(db: Session, data: MovimentacaoCreate, usuario_id: int |
     db.add(mov)
 
     # Atualizar saldo do produto
-    produto = db.get(Produto, data.produto_id)
-    if produto is not None:
-        if data.tipo_movimentacao == "entrada":
-            produto.saldo_atual += data.quantidade
-        elif data.tipo_movimentacao == "saida":
-            produto.saldo_atual -= data.quantidade
+    if data.tipo_movimentacao == "entrada":
+        produto.saldo_atual += data.quantidade
+    elif data.tipo_movimentacao == "saida":
+        produto.saldo_atual -= data.quantidade
 
     db.commit()
     db.refresh(mov)

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import jwt
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.catalog import service as catalog_service
@@ -27,11 +27,12 @@ def _decode(token: str, expected_type: str = "access") -> dict:
     try:
         payload = decode_token(token)
     except jwt.PyJWTError:
+        # `from None`: o detalhe do JWT não interessa ao cliente nem ao log.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token inválido ou expirado",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from None
     if payload.get("type") != expected_type:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -2,8 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
-
+from pydantic import BaseModel, ConfigDict, Field
 
 # ── Produto ──────────────────────────────────────────────────────────────────
 
@@ -68,8 +67,10 @@ class ProdutoFornecedorRead(ProdutoFornecedorBase):
 class MovimentacaoCreate(BaseModel):
     produto_id: int
     tipo_movimentacao: Literal["entrada", "saida"]
-    quantidade: Decimal
-    preco_unitario: Decimal | None = None
+    # Sempre positiva: o sentido vem do tipo. Uma "saída" negativa aumentaria o
+    # saldo e passaria por cima da validação de estoque.
+    quantidade: Decimal = Field(..., gt=0)
+    preco_unitario: Decimal | None = Field(None, ge=0)
     motivo: str
     referencia_tipo: str | None = None
     referencia_id: int | None = None

@@ -1,6 +1,7 @@
 """Script utilitário para adicionar colunas de endereço na tabela pessoas dos tenants."""
 
-from sqlalchemy import select, text, inspect
+from sqlalchemy import inspect, select, text
+
 from app.catalog.models import Tenant
 from app.database.catalog import SessionLocal
 from app.database.tenant import get_tenant_engine

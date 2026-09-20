@@ -3,7 +3,8 @@
 from sqlalchemy import Engine
 
 from app.catalog.models import Tenant  # noqa: F401 – garante que o model seja registrado
-from app.database.catalog import CatalogBase, engine as catalog_engine
+from app.database.catalog import CatalogBase
+from app.database.catalog import engine as catalog_engine
 from app.database.tenant import TenantBase, get_tenant_engine
 
 

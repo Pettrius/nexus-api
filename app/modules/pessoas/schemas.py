@@ -10,7 +10,6 @@ from app.core.validators import (
     validar_telefone,
 )
 
-
 # ── Role ─────────────────────────────────────────────────────────────────────
 
 class RoleBase(BaseModel):

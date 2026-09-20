@@ -1,0 +1,26 @@
+# Lint e formatação do backend.
+line-length = 110
+target-version = "py311"
+exclude = ["__pycache__"]
+
+[lint]
+select = [
+    "E",    # erros de estilo (pycodestyle)
+    "F",    # bugs reais: variável/import não usado, nome indefinido
+    "W",    # avisos
+    "I",    # ordem dos imports
+    "UP",   # sintaxe moderna do Python
+    "B",    # armadilhas comuns (flake8-bugbear)
+    "SIM",  # simplificações óbvias
+]
+ignore = [
+    "E501",  # comprimento de linha: o formatador já cuida
+    "B008",  # Depends(...) no default do parâmetro é o padrão do FastAPI
+    "UP042", # Permissao herda de (str, Enum) de propósito: StrEnum mudaria o
+             # resultado de f"{permissao}" de "Permissao.X" para o valor.
+]
+
+[lint.per-file-ignores]
+# Scripts de seed/migração usam prints e imports só para registrar models.
+"app/database/*.py" = ["T201", "F401"]
+"tests/*.py" = ["F811"]  # fixtures do pytest "sobrescrevem" nomes de propósito

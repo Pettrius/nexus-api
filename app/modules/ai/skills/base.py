@@ -1,6 +1,8 @@
 """Definição base de Skills / Ferramentas para o Agente de IA."""
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
+
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Permissao

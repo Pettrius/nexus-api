@@ -5,10 +5,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.authz import AcessoUsuario
-from app.core.permissions import PERMISSOES_VENDEDOR, Permissao
+from app.core.permissions import PERMISSOES_VENDEDOR
 from app.modules.ai.context_builder import build_assistant_system_prompt, extract_quick_tenant_summary
 from app.modules.ai.knowledge import list_available_topics, read_knowledge_document
-from app.modules.ai.schemas import AIChatRequest, ChatMessage, PROMPT_MAX_CARACTERES
+from app.modules.ai.schemas import PROMPT_MAX_CARACTERES, AIChatRequest, ChatMessage
 from app.modules.ai.skills import skill_registry
 from app.modules.empresa.models import Empresa
 from app.modules.financeiros.models import FinanceiroTitulo

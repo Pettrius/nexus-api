@@ -11,10 +11,19 @@ from app.core.deps import (
 from app.core.permissions import CATALOGO, ORDEM_GRUPOS, Permissao
 from app.modules.pessoas import service
 from app.modules.pessoas.schemas import (
-    PermissaoGrupo, PermissaoItem,
-    PessoaCreate, PessoaRead, PessoaUpdate,
-    RoleCreate, RolePermissoesUpdate, RoleRead, RoleUpdate,
-    UsuarioCreate, UsuarioRead, UsuarioSenhaReset, UsuarioUpdate,
+    PermissaoGrupo,
+    PermissaoItem,
+    PessoaCreate,
+    PessoaRead,
+    PessoaUpdate,
+    RoleCreate,
+    RolePermissoesUpdate,
+    RoleRead,
+    RoleUpdate,
+    UsuarioCreate,
+    UsuarioRead,
+    UsuarioSenhaReset,
+    UsuarioUpdate,
 )
 
 router = APIRouter(tags=["Pessoas"])

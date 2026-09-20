@@ -2,6 +2,7 @@
 import json
 import logging
 from typing import Any
+
 from sqlalchemy.orm import Session
 
 from app.core.authz import AcessoUsuario

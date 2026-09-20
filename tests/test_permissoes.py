@@ -11,7 +11,11 @@ from app.core import authz
 from app.core.permissions import Permissao
 from app.modules.pessoas import service
 from app.modules.pessoas.schemas import (
-    PessoaUpdate, RoleCreate, RoleUpdate, UsuarioCreate, UsuarioUpdate,
+    PessoaUpdate,
+    RoleCreate,
+    RoleUpdate,
+    UsuarioCreate,
+    UsuarioUpdate,
 )
 from tests.conftest import TENANT_ID_TESTE, criar_funcionario
 

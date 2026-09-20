@@ -1,5 +1,6 @@
 """Skills do Agente de IA para análise de Vendas, Pedidos e Faturamento."""
 from decimal import Decimal
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 

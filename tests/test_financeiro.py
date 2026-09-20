@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from pydantic import ValidationError
 
 from app.modules.financeiros import service as financeiro_service
 from app.modules.financeiros.models import FinanceiroTitulo, FormaPagamento
@@ -134,7 +135,7 @@ def test_titulo_pendente_nao_guarda_data_de_pagamento(db):
 
 
 def test_status_atrasado_nao_e_mais_aceito():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         TituloCreate(tipo="despesa", valor=Decimal("1"), data_vencimento=date.today(), status="atrasado")
 
 

@@ -8,7 +8,6 @@ from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.ai.skills.periodo import parametros_periodo, resolver_periodo
 from app.modules.financeiros.models import FinanceiroTitulo, FormaPagamento
-from app.modules.pessoas.models import Pessoa
 from app.modules.vendas.models import Venda, VendaPagamento
 
 # Um título vencido continua "pendente": vencido é calculado pela data.
