@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,8 @@ from app.catalog.schemas import (
 )
 from app.core.deps import CurrentUser, require_super_tenant
 from app.database.catalog import get_catalog_session
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tenants", tags=["Tenants & Empresas"])
 
@@ -28,9 +32,12 @@ def provision_tenant(
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err)) from err
     except Exception as err:
+        # O detalhe vai para o log do servidor, não para a tela de cadastro:
+        # mensagens de banco expostas ao público contam demais sobre a infra.
+        logger.exception("Falha ao provisionar a empresa '%s'", body.identificador)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erro ao provisionar empresa: {str(err)}",
+            detail="Não foi possível concluir o cadastro da empresa. Tente novamente em instantes.",
         ) from err
 
 
@@ -42,7 +49,7 @@ def list_tenants(
     catalog: Session = Depends(get_catalog_session),
     _user: CurrentUser = Depends(require_super_tenant),
 ):
-    """Lista todas as empresas cadastradas no catálogo mestre (Super Tenant 'demo')."""
+    """Lista todas as empresas cadastradas no catálogo mestre (exige empresa marcada como administradora da plataforma)."""
     return service.list_tenants(catalog, skip=skip, limit=limit)
 
 
@@ -52,7 +59,7 @@ def get_tenant(
     catalog: Session = Depends(get_catalog_session),
     _user: CurrentUser = Depends(require_super_tenant),
 ):
-    """Obtém detalhes do tenant por ID (Super Tenant 'demo')."""
+    """Obtém detalhes do tenant por ID (exige empresa marcada como administradora da plataforma)."""
     tenant = service.get_tenant_by_id(catalog, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant não localizado")

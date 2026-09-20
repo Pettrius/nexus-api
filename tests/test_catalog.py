@@ -21,6 +21,8 @@ def provisionar(db, catalog_db, monkeypatch):
     """Executa o provisionamento apontando o banco do tenant para a memória."""
     monkeypatch.setattr(catalog_service, "get_tenant_engine", lambda _t: db.get_bind())
     monkeypatch.setattr(catalog_service, "get_tenant_sessionmaker", lambda _t: (lambda: db))
+    # O banco do tenant é o SQLite em memória: não há CREATE DATABASE a emitir.
+    monkeypatch.setattr(catalog_service, "_criar_banco_do_tenant", lambda _nome: None)
 
     def executar(**campos):
         dados = {
@@ -137,3 +139,60 @@ def test_retorna_tokens_do_administrador_criado(provisionar, db, catalog_db):
     assert payload["type"] == "access"
     assert decode_token(resposta.refresh_token)["type"] == "refresh"
     assert resposta.token_type == "bearer"
+
+
+# ── Atomicidade ──────────────────────────────────────────────────────────────
+
+def test_falha_ao_criar_o_banco_nao_deixa_tenant_no_catalogo(catalog_db, monkeypatch):
+    """Tenant fantasma: registrado no catálogo, sem banco por trás.
+
+    Acontecia porque o erro do CREATE DATABASE era engolido e o commit do
+    catálogo já tinha sido feito antes.
+    """
+    def explodir(_nome):
+        raise RuntimeError("sem permissão para criar banco")
+
+    monkeypatch.setattr(catalog_service, "_criar_banco_do_tenant", explodir)
+
+    with pytest.raises(RuntimeError):
+        catalog_service.provision_tenant(
+            catalog_db,
+            TenantProvisionRequest(
+                nome_empresa="Loja Fantasma",
+                identificador="fantasma",
+                admin_nome="Ninguém",
+                admin_email="ninguem@fantasma.com",
+                admin_senha="senhaInicial1",
+                telefone="35999998888",
+            ),
+        )
+
+    assert catalog_db.query(Tenant).count() == 0
+
+
+def test_falha_ao_semear_desfaz_tenant_e_banco(catalog_db, monkeypatch):
+    """Se a semeadura quebra, o banco recém-criado é removido junto."""
+    removidos: list[str] = []
+    monkeypatch.setattr(catalog_service, "_criar_banco_do_tenant", lambda _nome: None)
+    monkeypatch.setattr(catalog_service, "_remover_banco_do_tenant", removidos.append)
+
+    def explodir(_tenant, _data):
+        raise RuntimeError("falha ao criar as tabelas")
+
+    monkeypatch.setattr(catalog_service, "_semear_banco_do_tenant", explodir)
+
+    with pytest.raises(RuntimeError):
+        catalog_service.provision_tenant(
+            catalog_db,
+            TenantProvisionRequest(
+                nome_empresa="Loja Meio Criada",
+                identificador="meio_criada",
+                admin_nome="Ninguém",
+                admin_email="ninguem@meio.com",
+                admin_senha="senhaInicial1",
+                telefone="35999998888",
+            ),
+        )
+
+    assert catalog_db.query(Tenant).count() == 0
+    assert removidos == ["nexus_tenant_meio_criada"]

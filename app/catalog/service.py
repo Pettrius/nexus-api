@@ -1,8 +1,12 @@
+import logging
 import re
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+# Importa TODOS os models do tenant: o create_all do provisionamento só cria as
+# tabelas já importadas, e uma FK para uma tabela ausente derruba o cadastro.
+import app.database.registry  # noqa: F401
 from app.catalog.models import Tenant
 from app.catalog.schemas import (
     TenantCreate,
@@ -15,6 +19,7 @@ from app.core.security import encrypt_db_password, hash_password
 from app.core.validators import limpar_numeros
 from app.database.tenant import (
     TenantBase,
+    descartar_conexoes,
     get_tenant_engine,
     get_tenant_sessionmaker,
 )
@@ -22,6 +27,8 @@ from app.modules.auth import service as auth_service
 from app.modules.empresa.models import Empresa
 from app.modules.financeiros.models import CategoriaFinanceira, FormaPagamento
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
+
+logger = logging.getLogger(__name__)
 
 
 def get_tenant_by_id(db: Session, tenant_id: int) -> Tenant | None:
@@ -72,58 +79,47 @@ def update_tenant_status(db: Session, tenant: Tenant, ativo: bool) -> Tenant:
     return tenant
 
 
-def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> TenantProvisionResponse:
-    """Provisiona uma nova empresa completa:
-    1. Registra o Tenant no catálogo.
-    2. Cria o banco de dados e schema de tabelas via SQLAlchemy.
-    3. Inicializa sementes padrão (Empresa, Roles, Admin, Formas de Pagamento, Categorias).
-    4. Retorna o Tenant criado e tokens JWT de acesso imediato.
+def _criar_banco_do_tenant(db_name: str) -> None:
+    """Cria o banco de dados da empresa.
+
+    Nada aqui pode ser engolido: sem banco não existe empresa, e um erro
+    silencioso deixava o tenant registrado no catálogo apontando para o vazio.
     """
-    identificador_limpo = re.sub(r"[^a-zA-Z0-9_]", "_", data.identificador.lower().strip())
-    if not identificador_limpo:
-        raise ValueError("Identificador da empresa inválido.")
+    from app.database.catalog import engine as catalog_engine
 
-    # 1. Verificar se já existe no catálogo
-    existente = get_tenant_by_identificador(catalog_db, identificador_limpo)
-    if existente:
-        raise ValueError(f"O identificador '{identificador_limpo}' já está em uso por outra empresa.")
+    with catalog_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if conn.execute(text("SHOW DATABASES LIKE :nome"), {"nome": db_name}).first():
+            raise ValueError(
+                f"Já existe um banco de dados chamado '{db_name}'. "
+                "Escolha outro identificador para a empresa."
+            )
+        # db_name vem do identificador já reduzido a [a-zA-Z0-9_]: seguro interpolar.
+        conn.execute(
+            text(f"CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        )
 
-    db_name = f"nexus_tenant_{identificador_limpo}"
 
-    # 2. Criar registro no catálogo
-    tenant = Tenant(
-        identificador=identificador_limpo,
-        nome=data.nome_empresa,
-        db_host="localhost",
-        db_port=3306,
-        db_name=db_name,
-        db_user=None,  # usa credencial compartilhada configurada no settings
-        db_senha_cifrada=None,
-        ativo=True,
-        is_platform_admin=False,  # auto-cadastro nunca cria administrador da plataforma
-    )
-    catalog_db.add(tenant)
-    catalog_db.commit()
-    catalog_db.refresh(tenant)
-
-    # 3. Criar Banco de Dados do Tenant caso não exista
-    # Usa a conexão do catálogo ou credencial mestre para emitir CREATE DATABASE
+def _remover_banco_do_tenant(db_name: str) -> None:
+    """Desfaz a criação do banco quando o provisionamento falha no meio."""
     try:
         from app.database.catalog import engine as catalog_engine
+
         with catalog_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"))
+            conn.execute(text(f"DROP DATABASE IF EXISTS `{db_name}`"))
     except Exception:
-        # Se for o mesmo banco ou sem permissão de DDL global, tenta seguir
-        pass
+        # A empresa não foi criada de qualquer forma; sobra um banco vazio para limpeza manual.
+        logger.exception("Falha ao remover o banco '%s' de um provisionamento desfeito", db_name)
 
-    # 4. Criar todas as tabelas no banco do tenant
-    tenant_engine = get_tenant_engine(tenant)
-    TenantBase.metadata.create_all(bind=tenant_engine)
 
-    # 5. Popular dados iniciais da empresa e usuário administrador
+def _semear_banco_do_tenant(tenant: Tenant, data: TenantProvisionRequest) -> tuple[int, int]:
+    """Cria as tabelas e os dados iniciais da empresa.
+
+    Devolve (usuario_admin_id, role_admin_id) para a emissão dos tokens.
+    """
+    TenantBase.metadata.create_all(bind=get_tenant_engine(tenant))
+
     tenant_session = get_tenant_sessionmaker(tenant)()
     try:
-        # Empresa
         empresa = Empresa(
             nome=data.nome_empresa,
             email=str(data.admin_email).strip().lower(),
@@ -142,7 +138,6 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         tenant_session.flush()
         role_admin = roles_criados["Administrador"]
 
-        # Pessoa & Usuário Administrador
         pessoa_admin = Pessoa(
             nome=data.admin_nome,
             email=str(data.admin_email),
@@ -162,7 +157,6 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         )
         tenant_session.add(usuario_admin)
 
-        # Formas de Pagamento Padrão
         formas = [
             FormaPagamento(nome="Dinheiro", taxa_percentual=0, taxa_fixa=0, dias_recebimento=0),
             FormaPagamento(nome="PIX", taxa_percentual=0, taxa_fixa=0, dias_recebimento=0),
@@ -173,7 +167,6 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         ]
         tenant_session.add_all(formas)
 
-        # Categorias Financeiras Padrão
         categorias = [
             CategoriaFinanceira(nome="Vendas de Mercadorias", tipo="receita", descricao="Receita de vendas de balcão"),
             CategoriaFinanceira(nome="Despesas Operacionais", tipo="despesa", descricao="Gastos diários e reposição"),
@@ -181,20 +174,72 @@ def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> Tenan
         tenant_session.add_all(categorias)
 
         tenant_session.commit()
-        tenant_session.refresh(usuario_admin)
-
-        # 6. Gerar tokens JWT de acesso
-        token_data = auth_service.build_tokens(
-            user_id=usuario_admin.id,
-            tenant_id=tenant.id,
-            role_id=role_admin.id,
-        )
-
-        return TenantProvisionResponse(
-            tenant=TenantRead.model_validate(tenant),
-            access_token=token_data.access_token,
-            refresh_token=token_data.refresh_token,
-            token_type=token_data.token_type,
-        )
+        return usuario_admin.id, role_admin.id
+    except Exception:
+        tenant_session.rollback()
+        raise
     finally:
         tenant_session.close()
+
+
+def provision_tenant(catalog_db: Session, data: TenantProvisionRequest) -> TenantProvisionResponse:
+    """Provisiona uma nova empresa completa:
+    1. Registra o Tenant no catálogo.
+    2. Cria o banco de dados e schema de tabelas via SQLAlchemy.
+    3. Inicializa sementes padrão (Empresa, Roles, Admin, Formas de Pagamento, Categorias).
+    4. Retorna o Tenant criado e tokens JWT de acesso imediato.
+
+    Ou tudo isso acontece, ou nada fica para trás: o registro no catálogo só é
+    confirmado depois que o banco da empresa está de pé e semeado.
+    """
+    identificador_limpo = re.sub(r"[^a-zA-Z0-9_]", "_", data.identificador.lower().strip())
+    if not identificador_limpo:
+        raise ValueError("Identificador da empresa inválido.")
+
+    existente = get_tenant_by_identificador(catalog_db, identificador_limpo)
+    if existente:
+        raise ValueError(f"O identificador '{identificador_limpo}' já está em uso por outra empresa.")
+
+    db_name = f"nexus_tenant_{identificador_limpo}"
+
+    tenant = Tenant(
+        identificador=identificador_limpo,
+        nome=data.nome_empresa,
+        db_host="localhost",
+        db_port=3306,
+        db_name=db_name,
+        db_user=None,  # usa credencial compartilhada configurada no settings
+        db_senha_cifrada=None,
+        ativo=True,
+        is_platform_admin=False,  # auto-cadastro nunca cria administrador da plataforma
+    )
+    catalog_db.add(tenant)
+    catalog_db.flush()  # dá id ao tenant sem publicá-lo no catálogo
+
+    banco_criado = False
+    try:
+        _criar_banco_do_tenant(db_name)
+        banco_criado = True
+        usuario_admin_id, role_admin_id = _semear_banco_do_tenant(tenant, data)
+    except Exception:
+        catalog_db.rollback()
+        descartar_conexoes(tenant.id)  # o id volta a ficar livre para o próximo tenant
+        if banco_criado:
+            _remover_banco_do_tenant(db_name)
+        raise
+
+    catalog_db.commit()
+    catalog_db.refresh(tenant)
+
+    token_data = auth_service.build_tokens(
+        user_id=usuario_admin_id,
+        tenant_id=tenant.id,
+        role_id=role_admin_id,
+    )
+
+    return TenantProvisionResponse(
+        tenant=TenantRead.model_validate(tenant),
+        access_token=token_data.access_token,
+        refresh_token=token_data.refresh_token,
+        token_type=token_data.token_type,
+    )

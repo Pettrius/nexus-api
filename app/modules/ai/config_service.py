@@ -1,15 +1,19 @@
 import contextlib
+import logging
 from datetime import datetime
 
 import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.security import decrypt_secret_text, encrypt_secret_text
 from app.modules.ai.models import AIConfiguracao
 from app.modules.ai.schemas import AIConfiguracaoUpdate
+
+logger = logging.getLogger(__name__)
 
 
 def mask_api_key(key: str) -> str:
@@ -39,20 +43,32 @@ def get_tenant_config(db: Session) -> AIConfiguracao:
     return get_or_create_tenant_config(db)
 
 
+def _config_do_tenant(db: Session | None) -> AIConfiguracao | None:
+    """Lê a configuração de IA da empresa sem derrubar quem só queria os padrões."""
+    if db is None:
+        return None
+    try:
+        return db.scalar(select(AIConfiguracao).limit(1))
+    except SQLAlchemyError:
+        logger.exception("Falha ao ler a configuração de IA da empresa")
+        return None
+
+
 def get_effective_gemini_key(db: Session | None = None) -> tuple[str | None, str]:
     """
     Retorna (chave_descriptografada, origem).
     Origem pode ser: 'tenant' (configurada pela empresa), 'servidor' (.env global) ou 'nenhuma'.
     """
-    if db is not None:
+    config = _config_do_tenant(db)
+    if config and config.gemini_api_key_cifrada:
         try:
-            config = db.scalar(select(AIConfiguracao).limit(1))
-            if config and config.gemini_api_key_cifrada:
-                key = decrypt_secret_text(config.gemini_api_key_cifrada).strip()
-                if key:
-                    return key, "tenant"
+            key = decrypt_secret_text(config.gemini_api_key_cifrada).strip()
+            if key:
+                return key, "tenant"
         except Exception:
-            pass
+            # Recair na chave do servidor é aceitável; o silêncio não era: uma
+            # chave cifrada com outra FERNET_KEY virava "IA sem configuração".
+            logger.exception("Não foi possível decifrar a chave do Gemini da empresa")
 
     if settings.GEMINI_API_KEY and len(settings.GEMINI_API_KEY.strip()) > 5:
         return settings.GEMINI_API_KEY.strip(), "servidor"
@@ -82,7 +98,7 @@ def test_gemini_key(api_key: str) -> dict:
                 }
             else:
                 err_msg = resp.text
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(ValueError, AttributeError):
                     err_msg = resp.json().get("error", {}).get("message", resp.text)
                 return {
                     "valida": False,
@@ -90,6 +106,7 @@ def test_gemini_key(api_key: str) -> dict:
                     "modelos_disponiveis": [],
                 }
     except Exception as exc:
+        logger.warning("Falha ao validar a chave do Gemini: %s", exc, exc_info=True)
         return {
             "valida": False,
             "mensagem": f"Erro ao conectar com a API do Gemini: {str(exc)}",
@@ -155,8 +172,11 @@ def get_installed_ollama_models(ollama_url: str | None = None) -> list[str]:
                 data = resp.json()
                 models = [m.get("name") for m in data.get("models", []) if m.get("name")]
                 return models
-    except Exception:
-        pass
+    except httpx.HTTPError:
+        # Ollama desligado é o caso comum: a tela mostra a lista padrão.
+        logger.debug("Ollama não respondeu em %s", url)
+    except ValueError:
+        logger.warning("Resposta inválida de %s ao listar modelos do Ollama", url)
     return []
 
 
@@ -166,14 +186,10 @@ def get_available_providers(db: Session | None = None) -> dict:
     gemini_disponivel = bool(gemini_key)
 
     # Consulta modelos locais instalados no Ollama do tenant
+    config = _config_do_tenant(db)
     tenant_ollama_url = settings.OLLAMA_BASE_URL
-    if db is not None:
-        try:
-            cfg_tenant = db.scalar(select(AIConfiguracao).limit(1))
-            if cfg_tenant and getattr(cfg_tenant, "ollama_base_url", None):
-                tenant_ollama_url = cfg_tenant.ollama_base_url
-        except Exception:
-            pass
+    if config and config.ollama_base_url:
+        tenant_ollama_url = config.ollama_base_url
 
     ollama_modelos_instalados = get_installed_ollama_models(tenant_ollama_url)
     ollama_disponivel = len(ollama_modelos_instalados) > 0
@@ -188,18 +204,13 @@ def get_available_providers(db: Session | None = None) -> dict:
     if ollama_modelos_instalados and modelo_ollama_padrao not in ollama_modelos_instalados:
         modelo_ollama_padrao = ollama_modelos_instalados[0]
 
-    if db is not None:
-        try:
-            config = db.scalar(select(AIConfiguracao).limit(1))
-            if config:
-                if config.provedor_padrao:
-                    provedor_padrao = config.provedor_padrao
-                if config.gemini_modelo:
-                    modelo_gemini_padrao = config.gemini_modelo
-                if config.ollama_modelo:
-                    modelo_ollama_padrao = config.ollama_modelo
-        except Exception:
-            pass
+    if config:
+        if config.provedor_padrao:
+            provedor_padrao = config.provedor_padrao
+        if config.gemini_modelo:
+            modelo_gemini_padrao = config.gemini_modelo
+        if config.ollama_modelo:
+            modelo_ollama_padrao = config.ollama_modelo
 
     provedores = [
         {
@@ -249,7 +260,8 @@ def test_ollama_connection(ollama_url: str | None = None) -> dict:
                     "mensagem": f"O servidor respondeu com status {resp.status_code}: {resp.text[:120]}",
                     "modelos_disponiveis": [],
                 }
-    except Exception:
+    except Exception as exc:
+        logger.info("Ollama inacessível em %s: %s", target_url, exc)
         return {
             "online": False,
             "mensagem": f"Não foi possível conectar ao servidor Ollama em {target_url}. Verifique se o serviço está em execução.",

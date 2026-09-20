@@ -54,6 +54,20 @@ def get_tenant_engine(tenant: Tenant) -> Engine:
         return engine
 
 
+def descartar_conexoes(tenant_id: int) -> None:
+    """Esquece engine e sessionmaker de um tenant.
+
+    Usado quando o tenant deixa de existir (provisionamento desfeito): o id é
+    reaproveitável pelo auto_increment, e uma engine velha apontaria para um
+    banco que já foi removido.
+    """
+    with _lock:
+        _sessionmakers.pop(tenant_id, None)
+        engine = _engines.pop(tenant_id, None)
+    if engine is not None:
+        engine.dispose()
+
+
 def get_tenant_sessionmaker(tenant: Tenant) -> sessionmaker:
     sm = _sessionmakers.get(tenant.id)
     if sm is not None:

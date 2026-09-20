@@ -11,7 +11,7 @@ os.environ.setdefault("TENANT_DB_USER", "teste")
 os.environ.setdefault("TENANT_DB_PASSWORD", "teste")
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -30,6 +30,26 @@ from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 TENANT_ID_TESTE = 1
 
 
+def _habilitar_savepoints(engine):
+    """Faz SAVEPOINT funcionar no SQLite (receita da doc do SQLAlchemy).
+
+    O driver pysqlite abre transação por conta própria e, sem isso, um
+    SAVEPOINT roda fora de transação: o RELEASE grava os dados de verdade e um
+    rollback posterior não desfaz nada — o oposto do que acontece no MySQL.
+    """
+    @event.listens_for(engine, "connect")
+    def desligar_begin_implicito(dbapi_connection, _record):
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(engine, "begin")
+    def emitir_begin(conn):
+        # O StaticPool entrega a MESMA conexão para todas as sessões do teste
+        # (a do fixture e a do login, por exemplo). Se uma delas já abriu a
+        # transação, um segundo BEGIN é erro no SQLite.
+        if not conn.connection.dbapi_connection.in_transaction:
+            conn.exec_driver_sql("BEGIN")
+
+
 @pytest.fixture
 def db():
     # StaticPool + check_same_thread: um SQLite em memória tem um banco por
@@ -40,6 +60,7 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    _habilitar_savepoints(engine)
     TenantBase.metadata.create_all(bind=engine)
     sessao = sessionmaker(bind=engine, expire_on_commit=False)()
     sessao.info["tenant_id"] = TENANT_ID_TESTE

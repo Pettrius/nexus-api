@@ -95,8 +95,8 @@ class OllamaProvider(BaseLLMProvider):
                     try:
                         err_json = response.json()
                         err_msg = err_json.get("error", response.text)
-                    except Exception:
-                        pass
+                    except (ValueError, AttributeError):
+                        pass  # corpo não é o JSON de erro esperado: fica o texto cru
                     if response.status_code == 404:
                         raise HTTPException(
                             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -173,7 +173,8 @@ class OllamaProvider(BaseLLMProvider):
                                 yield chunk_text
                             if chunk_data.get("done", False):
                                 break
-                        except Exception:
-                            continue
+                        except json.JSONDecodeError:
+                            continue  # chunk partido no meio: o próximo vem inteiro
         except Exception as exc:
+            logger.warning("Erro no streaming do Ollama: %s", exc, exc_info=True)
             yield f"\n[Erro de conexão com Ollama: {str(exc)}]"

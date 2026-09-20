@@ -3,6 +3,7 @@ from decimal import ROUND_DOWN, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.financeiros.models import FinanceiroTitulo, FormaPagamento
@@ -42,9 +43,38 @@ def get_pagamentos_venda(db: Session, venda_id: int) -> list[VendaPagamento]:
     ).all())
 
 
+TENTATIVAS_NUMERO_VENDA = 5
+
+
 def _proximo_numero_venda(db: Session) -> int:
     max_num = db.scalar(select(func.max(Venda.numero_venda)))
     return (max_num or 0) + 1
+
+
+def _inserir_venda_com_numero(db: Session, venda: Venda) -> None:
+    """Insere a venda resolvendo a disputa pelo número sequencial.
+
+    MAX+1 devolve o mesmo número para duas vendas simultâneas. A coluna é
+    única, então quem perde a corrida simplesmente tenta o número seguinte, em
+    vez de estourar um erro de banco na cara do caixa.
+    """
+    for tentativa in range(TENTATIVAS_NUMERO_VENDA):
+        venda.numero_venda = _proximo_numero_venda(db)
+        savepoint = db.begin_nested()
+        try:
+            db.add(venda)
+            db.flush()  # gera venda.id
+        except IntegrityError:
+            savepoint.rollback()
+            venda.id = None  # o INSERT falhou: a venda volta a não existir
+            if tentativa == TENTATIVAS_NUMERO_VENDA - 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Não foi possível gerar o número da venda. Tente novamente.",
+                ) from None
+        else:
+            savepoint.commit()
+            return
 
 
 def _quantidade(valor) -> str:
@@ -206,8 +236,9 @@ def _gerar_titulos_financeiros_venda(db: Session, venda: Venda, pagamentos: list
         FinanceiroTitulo.status != "pago",
     ).delete(synchronize_session=False)
 
+    formas = _formas_por_id(db, pagamentos)
     for pag in pagamentos:
-        forma = db.get(FormaPagamento, pag.forma_pagamento_id)
+        forma = formas.get(pag.forma_pagamento_id)
         dias_primeira = forma.dias_recebimento if forma else 0
         parcelas = max(1, forma.numero_parcelas if forma else 1)
         intervalo = max(1, forma.intervalo_dias if forma else 30)
@@ -240,75 +271,107 @@ def _cancelar_titulos_financeiros_venda(db: Session, venda_id: int) -> None:
         t.status = "cancelado"
 
 
-def create_venda(db: Session, data: VendaCreate, usuario_id: int | None = None) -> Venda:
-    """Cria venda com itens e pagamentos, calculando valores automaticamente."""
-    # Calcular totais dos itens
-    valor_sem_desconto = Decimal("0")
-    itens_db = []
-    for item in data.itens:
+def _montar_itens(itens_informados) -> tuple[list[ItemVenda], Decimal]:
+    """Converte os itens recebidos em linhas de venda e devolve o subtotal."""
+    linhas, subtotal_geral = [], Decimal("0")
+    for item in itens_informados:
         subtotal = item.quantidade * item.preco_unitario
-        valor_sem_desconto += subtotal
-        itens_db.append(ItemVenda(
+        subtotal_geral += subtotal
+        linhas.append(ItemVenda(
             produto_id=item.produto_id,
             quantidade=item.quantidade,
             preco_unitario=item.preco_unitario,
             subtotal=subtotal,
         ))
+    return linhas, subtotal_geral
 
-    # Aplicar desconto (percentual ou em reais)
-    valor_desconto, percentual_efetivo = _calcular_desconto(
-        valor_sem_desconto, data.desconto_tipo, data.percentual_desconto, data.desconto_valor
-    )
-    valor_com_desconto = valor_sem_desconto - valor_desconto
 
-    # Calcular taxas dos pagamentos
-    valor_taxa_total = Decimal("0")
-    pagamentos_db = []
-    for pag in data.pagamentos:
-        forma = db.get(FormaPagamento, pag.forma_pagamento_id)
-        taxa = Decimal("0")
-        if forma:
-            taxa = (pag.valor * forma.taxa_percentual / 100) + forma.taxa_fixa
-        valor_liquido_pag = pag.valor - taxa
-        valor_taxa_total += taxa
-        pagamentos_db.append(VendaPagamento(
+def _formas_por_id(db: Session, pagamentos) -> dict[int, FormaPagamento]:
+    """Carrega as formas de pagamento usadas, em uma consulta só."""
+    ids = {pag.forma_pagamento_id for pag in pagamentos}
+    if not ids:
+        return {}
+    return {
+        forma.id: forma
+        for forma in db.scalars(select(FormaPagamento).where(FormaPagamento.id.in_(ids))).all()
+    }
+
+
+def _montar_pagamentos(db: Session, pagamentos_informados) -> tuple[list[VendaPagamento], Decimal]:
+    """Calcula a taxa de cada pagamento e devolve as linhas e o total de taxas.
+
+    As formas de pagamento são carregadas de uma vez: antes era uma consulta por
+    pagamento, dentro do laço.
+    """
+    if not pagamentos_informados:
+        return [], Decimal("0")
+
+    formas = _formas_por_id(db, pagamentos_informados)
+    linhas, taxa_total = [], Decimal("0")
+    for pag in pagamentos_informados:
+        forma = formas.get(pag.forma_pagamento_id)
+        taxa = ((pag.valor * forma.taxa_percentual / 100) + forma.taxa_fixa) if forma else Decimal("0")
+        taxa_total += taxa
+        linhas.append(VendaPagamento(
             forma_pagamento_id=pag.forma_pagamento_id,
             valor=pag.valor,
             valor_taxa=taxa,
-            valor_liquido=valor_liquido_pag,
+            valor_liquido=pag.valor - taxa,
         ))
+    return linhas, taxa_total
 
-    valor_liquido = valor_com_desconto - valor_taxa_total
+
+def _recalcular_totais(venda: Venda) -> None:
+    """Refaz o desconto e os valores derivados a partir do estado da venda.
+
+    Único lugar que decide os totais — criar e editar passam pelo mesmo caminho,
+    então não há como os dois divergirem.
+    """
+    valor_desconto, percentual_efetivo = _calcular_desconto(
+        venda.valor_sem_desconto,
+        venda.desconto_tipo,
+        venda.percentual_desconto,
+        venda.desconto_valor,
+    )
+    venda.desconto_valor = valor_desconto if venda.desconto_tipo == "valor" else Decimal("0")
+    venda.percentual_desconto = percentual_efetivo
+    venda.valor_com_desconto = venda.valor_sem_desconto - valor_desconto
+    venda.valor_liquido = venda.valor_com_desconto - (venda.valor_taxa_pagamento or Decimal("0"))
+
+
+def _concluir_venda(db: Session, venda: Venda, itens, pagamentos, usuario_id: int | None) -> None:
+    """Efeitos de concluir uma venda: baixa o estoque e gera o financeiro."""
+    _baixar_estoque_venda(db, venda, itens, usuario_id)
+    _gerar_titulos_financeiros_venda(db, venda, pagamentos)
+
+
+def create_venda(db: Session, data: VendaCreate, usuario_id: int | None = None) -> Venda:
+    """Cria venda com itens e pagamentos, calculando valores automaticamente."""
+    itens_db, valor_sem_desconto = _montar_itens(data.itens)
+    pagamentos_db, valor_taxa_total = _montar_pagamentos(db, data.pagamentos)
 
     venda = Venda(
-        numero_venda=_proximo_numero_venda(db),
         cliente_id=data.cliente_id,
         vendedor_id=data.vendedor_id,
         valor_sem_desconto=valor_sem_desconto,
         desconto_tipo=data.desconto_tipo,
-        desconto_valor=valor_desconto if data.desconto_tipo == "valor" else Decimal("0"),
-        percentual_desconto=percentual_efetivo,
-        valor_com_desconto=valor_com_desconto,
+        desconto_valor=data.desconto_valor,
+        percentual_desconto=data.percentual_desconto,
         valor_taxa_pagamento=valor_taxa_total,
-        valor_liquido=valor_liquido,
         status=data.status,
         observacoes=data.observacoes,
     )
-    db.add(venda)
-    db.flush()  # gera venda.id
+    _recalcular_totais(venda)
 
-    for item in itens_db:
-        item.venda_id = venda.id
-        db.add(item)
+    _inserir_venda_com_numero(db, venda)
 
-    for pag in pagamentos_db:
-        pag.venda_id = venda.id
-        db.add(pag)
+    for linha in (*itens_db, *pagamentos_db):
+        linha.venda_id = venda.id
+        db.add(linha)
 
     # Processamento automático de Estoque e Financeiro se a venda for concluída
     if venda.status == "concluida":
-        _baixar_estoque_venda(db, venda, itens_db, usuario_id)
-        _gerar_titulos_financeiros_venda(db, venda, pagamentos_db)
+        _concluir_venda(db, venda, itens_db, pagamentos_db, usuario_id)
 
     db.commit()
     db.refresh(venda)
@@ -318,58 +381,27 @@ def create_venda(db: Session, data: VendaCreate, usuario_id: int | None = None) 
 def update_venda(db: Session, venda: Venda, data: VendaUpdate, usuario_id: int | None = None) -> Venda:
     old_status = venda.status
 
-    if data.cliente_id is not None:
-        venda.cliente_id = data.cliente_id
-    if data.vendedor_id is not None:
-        venda.vendedor_id = data.vendedor_id
-    if data.desconto_tipo is not None:
-        venda.desconto_tipo = data.desconto_tipo
-    if data.desconto_valor is not None:
-        venda.desconto_valor = data.desconto_valor
-    if data.percentual_desconto is not None:
-        venda.percentual_desconto = data.percentual_desconto
-    if data.observacoes is not None:
-        venda.observacoes = data.observacoes
+    for campo in ("cliente_id", "vendedor_id", "desconto_tipo", "desconto_valor",
+                  "percentual_desconto", "observacoes"):
+        valor = getattr(data, campo)
+        if valor is not None:
+            setattr(venda, campo, valor)
 
     novos_itens_db: list[ItemVenda] | None = None
     if data.itens is not None:
         db.query(ItemVenda).filter(ItemVenda.venda_id == venda.id).delete()
-        valor_sem_desconto = Decimal("0")
-        novos_itens_db = []
-        for item in data.itens:
-            subtotal = item.quantidade * item.preco_unitario
-            valor_sem_desconto += subtotal
-            novos_itens_db.append(ItemVenda(
-                venda_id=venda.id,
-                produto_id=item.produto_id,
-                quantidade=item.quantidade,
-                preco_unitario=item.preco_unitario,
-                subtotal=subtotal,
-            ))
+        novos_itens_db, venda.valor_sem_desconto = _montar_itens(data.itens)
+        for linha in novos_itens_db:
+            linha.venda_id = venda.id
         db.add_all(novos_itens_db)
-        venda.valor_sem_desconto = valor_sem_desconto
 
     novos_pagamentos_db: list[VendaPagamento] | None = None
     if data.pagamentos is not None:
         db.query(VendaPagamento).filter(VendaPagamento.venda_id == venda.id).delete()
-        valor_taxa_total = Decimal("0")
-        novos_pagamentos_db = []
-        for pag in data.pagamentos:
-            forma = db.get(FormaPagamento, pag.forma_pagamento_id)
-            taxa = Decimal("0")
-            if forma:
-                taxa = (pag.valor * forma.taxa_percentual / 100) + forma.taxa_fixa
-            valor_liquido_pag = pag.valor - taxa
-            valor_taxa_total += taxa
-            novos_pagamentos_db.append(VendaPagamento(
-                venda_id=venda.id,
-                forma_pagamento_id=pag.forma_pagamento_id,
-                valor=pag.valor,
-                valor_taxa=taxa,
-                valor_liquido=valor_liquido_pag,
-            ))
+        novos_pagamentos_db, venda.valor_taxa_pagamento = _montar_pagamentos(db, data.pagamentos)
+        for linha in novos_pagamentos_db:
+            linha.venda_id = venda.id
         db.add_all(novos_pagamentos_db)
-        venda.valor_taxa_pagamento = valor_taxa_total
 
     desconto_mudou = (
         data.percentual_desconto is not None
@@ -377,34 +409,23 @@ def update_venda(db: Session, venda: Venda, data: VendaUpdate, usuario_id: int |
         or data.desconto_valor is not None
     )
     if data.itens is not None or desconto_mudou or data.pagamentos is not None:
-        valor_desconto, percentual_efetivo = _calcular_desconto(
-            venda.valor_sem_desconto,
-            venda.desconto_tipo,
-            venda.percentual_desconto,
-            venda.desconto_valor,
-        )
-        venda.desconto_valor = valor_desconto if venda.desconto_tipo == "valor" else Decimal("0")
-        venda.percentual_desconto = percentual_efetivo
-        venda.valor_com_desconto = venda.valor_sem_desconto - valor_desconto
-        venda.valor_liquido = venda.valor_com_desconto - (venda.valor_taxa_pagamento or Decimal("0"))
+        _recalcular_totais(venda)
 
     if data.status is not None:
         venda.status = data.status
     new_status = venda.status
 
     if old_status != "concluida" and new_status == "concluida":
-        itens_para_baixar = novos_itens_db if novos_itens_db is not None else get_itens_venda(db, venda.id)
-        _baixar_estoque_venda(db, venda, itens_para_baixar, usuario_id)
-        pagamentos_para_titulos = novos_pagamentos_db if novos_pagamentos_db is not None else get_pagamentos_venda(db, venda.id)
-        _gerar_titulos_financeiros_venda(db, venda, pagamentos_para_titulos)
+        _concluir_venda(
+            db,
+            venda,
+            novos_itens_db if novos_itens_db is not None else get_itens_venda(db, venda.id),
+            novos_pagamentos_db if novos_pagamentos_db is not None else get_pagamentos_venda(db, venda.id),
+            usuario_id,
+        )
     elif old_status == "concluida" and new_status == "cancelada":
         _estornar_estoque_venda(db, venda, usuario_id)
         _cancelar_titulos_financeiros_venda(db, venda.id)
-    elif old_status == "cancelada" and new_status == "concluida":
-        itens_para_baixar = novos_itens_db if novos_itens_db is not None else get_itens_venda(db, venda.id)
-        _baixar_estoque_venda(db, venda, itens_para_baixar, usuario_id)
-        pagamentos_para_titulos = novos_pagamentos_db if novos_pagamentos_db is not None else get_pagamentos_venda(db, venda.id)
-        _gerar_titulos_financeiros_venda(db, venda, pagamentos_para_titulos)
 
     db.commit()
     db.refresh(venda)

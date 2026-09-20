@@ -147,7 +147,38 @@ def get_titulo(db: Session, titulo_id: int) -> FinanceiroTitulo | None:
     return db.get(FinanceiroTitulo, titulo_id)
 
 
+# Campos que a venda recalcula: mexer neles pelo financeiro seria desfeito na
+# próxima edição da venda, e a conferência caixa x venda deixaria de fechar.
+CAMPOS_DEFINIDOS_PELA_VENDA = ("valor", "data_vencimento", "forma_pagamento_id")
+
+MSG_TITULO_DE_VENDA = (
+    "Este título foi gerado por uma venda. Valor, vencimento e forma de pagamento "
+    "são alterados na própria venda."
+)
+
+
+def _validar_categoria(db: Session, categoria_id: int | None, tipo: str) -> None:
+    """Uma categoria de despesa em um título de receita bagunça todo o relatório."""
+    if categoria_id is None:
+        return
+    categoria = db.get(CategoriaFinanceira, categoria_id)
+    if categoria is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Categoria financeira não encontrada.",
+        )
+    if categoria.tipo != tipo:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"A categoria '{categoria.nome}' é de {categoria.tipo} e não pode ser "
+                f"usada em um título de {tipo}."
+            ),
+        )
+
+
 def create_titulo(db: Session, data: TituloCreate) -> FinanceiroTitulo:
+    _validar_categoria(db, data.categoria_id, data.tipo)
     titulo = FinanceiroTitulo(**data.model_dump())
     db.add(titulo)
     db.commit()
@@ -156,7 +187,20 @@ def create_titulo(db: Session, data: TituloCreate) -> FinanceiroTitulo:
 
 
 def update_titulo(db: Session, titulo: FinanceiroTitulo, data: TituloUpdate) -> FinanceiroTitulo:
-    for campo, valor in data.model_dump(exclude_unset=True).items():
+    campos = data.model_dump(exclude_unset=True)
+
+    if titulo.venda_id is not None:
+        travados = [
+            campo for campo in CAMPOS_DEFINIDOS_PELA_VENDA
+            if campo in campos and campos[campo] != getattr(titulo, campo)
+        ]
+        if travados:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_TITULO_DE_VENDA)
+
+    if "categoria_id" in campos:
+        _validar_categoria(db, campos["categoria_id"], titulo.tipo)
+
+    for campo, valor in campos.items():
         setattr(titulo, campo, valor)
     db.commit()
     db.refresh(titulo)
@@ -164,6 +208,14 @@ def update_titulo(db: Session, titulo: FinanceiroTitulo, data: TituloUpdate) -> 
 
 
 def delete_titulo(db: Session, titulo: FinanceiroTitulo) -> None:
+    if titulo.venda_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Este título foi gerado por uma venda e não pode ser excluído pelo financeiro. "
+                "Cancele ou edite a venda correspondente."
+            ),
+        )
     db.delete(titulo)
     db.commit()
 

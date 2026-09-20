@@ -65,7 +65,8 @@ class GeminiProvider(BaseLLMProvider):
                         if isinstance(fn_args, str):
                             try:
                                 fn_args = json.loads(fn_args)
-                            except Exception:
+                            except json.JSONDecodeError:
+                                logger.warning("Argumentos inválidos na tool %s: %r", fn_name, fn_args)
                                 fn_args = {}
                         fc_dict: dict[str, Any] = {
                             "name": fn_name,
@@ -124,8 +125,8 @@ class GeminiProvider(BaseLLMProvider):
                     try:
                         error_json = response.json()
                         error_msg = error_json.get("error", {}).get("message", response.text)
-                    except Exception:
-                        pass
+                    except (ValueError, AttributeError):
+                        pass  # corpo não é o JSON de erro esperado: fica o texto cru
                     last_error = f"{model} ({response.status_code}): {error_msg}"
                     logger.warning(f"Falha na API Gemini com modelo {model}: {error_msg}. Tentando fallback...")
             except httpx.HTTPError as exc:
@@ -231,8 +232,8 @@ class GeminiProvider(BaseLLMProvider):
                                             text = part.get("text", "")
                                             if text:
                                                 yield text
-                                except Exception:
-                                    continue
+                                except json.JSONDecodeError:
+                                    continue  # chunk partido no meio: o próximo vem inteiro
                             return  # Sucesso no streaming
             except Exception as exc:
                 logger.warning(f"Erro em streaming com {model}: {exc}. Tentando próximo modelo...")

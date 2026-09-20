@@ -3,11 +3,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.modules.financeiros import service as financeiro_service
-from app.modules.financeiros.models import FinanceiroTitulo, FormaPagamento
-from app.modules.financeiros.schemas import TituloCreate
+from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
+from app.modules.financeiros.schemas import TituloCreate, TituloUpdate
 from app.modules.produtos.models import Produto
 from app.modules.vendas import service as vendas_service
 from app.modules.vendas.schemas import VendaCreate, VendaUpdate
@@ -236,3 +237,163 @@ def test_listar_vendas_filtrando_por_status(db, catalogo):
 
     assert len(vendas_service.list_vendas(db, status="concluida")) == 1
     assert len(vendas_service.list_vendas(db, status="todos")) == 2
+
+
+# ── Criar e editar usam o mesmo cálculo ──────────────────────────────────────
+
+def _totais(venda):
+    return (venda.valor_sem_desconto, venda.percentual_desconto, venda.desconto_valor,
+            venda.valor_com_desconto, venda.valor_taxa_pagamento, venda.valor_liquido)
+
+
+def test_editar_para_os_mesmos_dados_reproduz_os_totais_da_criacao(db, catalogo):
+    """O cálculo vivia duplicado entre create e update: um podia divergir do outro."""
+    itens = [{"produto_id": 1, "quantidade": Decimal("3"), "preco_unitario": Decimal("33.33")}]
+    pagamentos = [{"forma_pagamento_id": catalogo["credito_4x"].id, "valor": Decimal("89.99")}]
+
+    criada = vendas_service.create_venda(db, VendaCreate(
+        itens=itens, pagamentos=pagamentos, status="prospecto",
+        desconto_tipo="percentual", percentual_desconto=Decimal("10"),
+    ))
+    esperado = _totais(criada)
+
+    vazia = vendas_service.create_venda(db, VendaCreate(
+        itens=[{"produto_id": 1, "quantidade": Decimal("1"), "preco_unitario": Decimal("1")}],
+        pagamentos=[], status="prospecto",
+    ))
+    editada = vendas_service.update_venda(db, vazia, VendaUpdate(
+        itens=itens, pagamentos=pagamentos,
+        desconto_tipo="percentual", percentual_desconto=Decimal("10"),
+    ))
+
+    assert _totais(editada) == esperado
+
+
+def test_taxa_do_pagamento_e_a_mesma_nos_dois_caminhos(db, catalogo):
+    forma = FormaPagamento(nome="Com taxa", taxa_percentual=Decimal("3"), taxa_fixa=Decimal("0.50"),
+                           dias_recebimento=30)
+    db.add(forma)
+    db.commit()
+
+    itens = [{"produto_id": 1, "quantidade": Decimal("1"), "preco_unitario": Decimal("100")}]
+    pagamentos = [{"forma_pagamento_id": forma.id, "valor": Decimal("100")}]
+
+    criada = vendas_service.create_venda(db, VendaCreate(itens=itens, pagamentos=pagamentos, status="prospecto"))
+    editada = vendas_service.update_venda(
+        db,
+        vendas_service.create_venda(db, VendaCreate(itens=itens, pagamentos=[], status="prospecto")),
+        VendaUpdate(pagamentos=pagamentos),
+    )
+
+    # 100 x 3% + 0,50 = 3,50
+    assert criada.valor_taxa_pagamento == Decimal("3.50") == editada.valor_taxa_pagamento
+    assert criada.valor_liquido == editada.valor_liquido == Decimal("96.50")
+
+
+# ── Títulos com origem em venda ──────────────────────────────────────────────
+
+def test_titulo_de_venda_nao_aceita_mudanca_de_valor(db, catalogo):
+    """Editar o valor pelo financeiro não fecharia com a venda — e sumiria na
+    próxima edição dela, que recria os títulos em aberto."""
+    venda = _vender(db, [{"forma_pagamento_id": catalogo["credito_1x"].id, "valor": Decimal("100")}])
+    titulo = _titulos(db, venda)[0]
+
+    with pytest.raises(HTTPException) as erro:
+        financeiro_service.update_titulo(db, titulo, TituloUpdate(valor=Decimal("10")))
+
+    assert erro.value.status_code == 409
+    db.refresh(titulo)
+    assert titulo.valor == Decimal("100")
+
+
+def test_titulo_de_venda_aceita_baixa_de_pagamento(db, catalogo):
+    """O que o caixa faz de fato — dar baixa — continua liberado."""
+    venda = _vender(db, [{"forma_pagamento_id": catalogo["credito_1x"].id, "valor": Decimal("100")}])
+    titulo = _titulos(db, venda)[0]
+
+    atualizado = financeiro_service.update_titulo(
+        db, titulo, TituloUpdate(status="pago", data_pagamento=date.today()),
+    )
+
+    assert atualizado.status == "pago"
+    assert atualizado.data_pagamento == date.today()
+
+
+def test_reenviar_o_mesmo_valor_nao_e_bloqueado(db, catalogo):
+    """O formulário devolve o título inteiro: repetir o valor atual não é edição."""
+    venda = _vender(db, [{"forma_pagamento_id": catalogo["credito_1x"].id, "valor": Decimal("100")}])
+    titulo = _titulos(db, venda)[0]
+
+    atualizado = financeiro_service.update_titulo(
+        db, titulo, TituloUpdate(valor=titulo.valor, observacoes="conferido"),
+    )
+
+    assert atualizado.observacoes == "conferido"
+
+
+def test_titulo_de_venda_nao_pode_ser_excluido(db, catalogo):
+    venda = _vender(db, [{"forma_pagamento_id": catalogo["credito_1x"].id, "valor": Decimal("100")}])
+    titulo = _titulos(db, venda)[0]
+
+    with pytest.raises(HTTPException) as erro:
+        financeiro_service.delete_titulo(db, titulo)
+
+    assert erro.value.status_code == 409
+    assert db.query(FinanceiroTitulo).filter_by(id=titulo.id).count() == 1
+
+
+def test_titulo_avulso_continua_editavel_e_removivel(db):
+    titulo = financeiro_service.create_titulo(db, TituloCreate(
+        tipo="despesa", descricao="Aluguel", valor=Decimal("1500"),
+        data_vencimento=date.today(),
+    ))
+
+    financeiro_service.update_titulo(db, titulo, TituloUpdate(valor=Decimal("1600")))
+    assert titulo.valor == Decimal("1600")
+
+    financeiro_service.delete_titulo(db, titulo)
+    assert db.query(FinanceiroTitulo).count() == 0
+
+
+# ── Categoria coerente com o tipo do título ──────────────────────────────────
+
+def test_categoria_de_despesa_recusada_em_titulo_de_receita(db):
+    categoria = CategoriaFinanceira(nome="Aluguel", tipo="despesa")
+    db.add(categoria)
+    db.commit()
+
+    with pytest.raises(HTTPException) as erro:
+        financeiro_service.create_titulo(db, TituloCreate(
+            tipo="receita", descricao="Serviço", valor=Decimal("100"),
+            data_vencimento=date.today(), categoria_id=categoria.id,
+        ))
+
+    assert erro.value.status_code == 400
+    assert "despesa" in erro.value.detail
+
+
+def test_categoria_inexistente_e_recusada(db):
+    with pytest.raises(HTTPException) as erro:
+        financeiro_service.create_titulo(db, TituloCreate(
+            tipo="receita", descricao="Serviço", valor=Decimal("100"),
+            data_vencimento=date.today(), categoria_id=999,
+        ))
+
+    assert erro.value.status_code == 404
+
+
+def test_edicao_nao_deixa_trocar_por_categoria_do_outro_tipo(db):
+    receita = CategoriaFinanceira(nome="Vendas", tipo="receita")
+    despesa = CategoriaFinanceira(nome="Aluguel", tipo="despesa")
+    db.add_all([receita, despesa])
+    db.commit()
+
+    titulo = financeiro_service.create_titulo(db, TituloCreate(
+        tipo="receita", descricao="Serviço", valor=Decimal("100"),
+        data_vencimento=date.today(), categoria_id=receita.id,
+    ))
+
+    with pytest.raises(HTTPException) as erro:
+        financeiro_service.update_titulo(db, titulo, TituloUpdate(categoria_id=despesa.id))
+
+    assert erro.value.status_code == 400
