@@ -47,6 +47,11 @@ class ItemVendaRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     venda_id: int
+    # Resolvido no banco: a tela de detalhes não precisa carregar o catálogo
+    # inteiro para escrever o nome do que foi vendido.
+    produto_nome: str | None = None
+    produto_sku: str | None = None
+    produto_unidade: str | None = None
     produto_id: int
     quantidade: Decimal
     preco_unitario: Decimal

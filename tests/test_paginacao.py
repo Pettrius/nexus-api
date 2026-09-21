@@ -13,7 +13,7 @@ from app.core.paginacao import CABECALHO_TOTAL
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo
 from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import Produto
-from app.modules.vendas.models import Venda
+from app.modules.vendas.models import ItemVenda, Venda
 from tests.conftest import criar_funcionario
 
 SENHA = "senha-de-teste"
@@ -258,3 +258,46 @@ def test_titulo_sem_vinculo_nao_inventa_nome(cliente_api, token, titulos):
 
     assert titulo["pessoa_nome"] is None
     assert titulo["categoria_nome"] is None
+
+
+# ── Seletores das telas de lançamento ────────────────────────────────────────
+
+def test_filtro_por_tipo_separa_clientes_de_fornecedores(cliente_api, token, pessoas):
+    """O seletor de cliente da venda pede só clientes — senão gasta metade das
+    vagas da lista com fornecedor e colaborador."""
+    resposta = cliente_api.get("/pessoas?tipo=cliente", headers=token)
+    nomes = [p["nome"] for p in resposta.json()]
+
+    assert "Ana Souza" in nomes and "Bruno Lima" in nomes
+    assert "Carla Dias" not in nomes  # é fornecedora
+
+
+def test_contato_sem_marcacao_conta_como_cliente(cliente_api, token, db):
+    """Cadastro de balcão, sem marcar nada, também compra."""
+    db.add(Pessoa(nome="Contato Avulso", ativo=True))
+    db.commit()
+
+    nomes = [p["nome"] for p in cliente_api.get("/pessoas?tipo=cliente", headers=token).json()]
+
+    assert "Contato Avulso" in nomes
+
+
+def test_filtro_por_tipo_colaborador(cliente_api, token, pessoas):
+    nomes = [p["nome"] for p in cliente_api.get("/pessoas?tipo=colaborador", headers=token).json()]
+
+    assert nomes == ["Ana Admin"]  # a funcionária criada para o login
+
+
+def test_item_da_venda_traz_o_nome_do_produto(cliente_api, token, db, produtos):
+    """A tela de detalhes lia o nome de uma lista de produtos carregada à parte."""
+    venda = Venda(numero_venda=9, valor_sem_desconto=Decimal("2"), valor_com_desconto=Decimal("2"),
+                  valor_liquido=Decimal("2"), status="concluida")
+    db.add(venda)
+    db.flush()
+    db.add(ItemVenda(venda_id=venda.id, produto_id=1, quantidade=Decimal("1"),
+                     preco_unitario=Decimal("2"), subtotal=Decimal("2")))
+    db.commit()
+
+    itens = cliente_api.get(f"/vendas/{venda.id}/itens", headers=token).json()
+
+    assert itens[0]["produto_nome"] == "Caneta Azul"

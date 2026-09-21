@@ -1,5 +1,5 @@
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import authz
@@ -169,9 +169,22 @@ def _garantir_nao_e_ultimo_admin(db: Session, pessoa: Pessoa, acao: str) -> None
         )
 
 
-def query_pessoas(busca: str | None = None) -> Select:
+def query_pessoas(busca: str | None = None, tipo: str | None = None) -> Select:
     """Consulta das pessoas, já filtrada — quem pagina é o chamador."""
     consulta = select(Pessoa).order_by(Pessoa.nome.asc())
+
+    if tipo == "cliente":
+        # Contato sem marcação nenhuma também compra: é o balcão de sempre.
+        consulta = consulta.where(
+            or_(
+                Pessoa.is_cliente.is_(True),
+                and_(Pessoa.is_fornecedor.is_(False), Pessoa.is_funcionario.is_(False)),
+            )
+        )
+    elif tipo == "fornecedor":
+        consulta = consulta.where(Pessoa.is_fornecedor.is_(True))
+    elif tipo == "colaborador":
+        consulta = consulta.where(Pessoa.is_funcionario.is_(True))
 
     if busca and busca.strip():
         termo = f"%{busca.strip()}%"
@@ -192,8 +205,9 @@ def query_pessoas(busca: str | None = None) -> Select:
     return consulta
 
 
-def list_pessoas(db: Session, skip: int = 0, limit: int = 50, busca: str | None = None) -> list[Pessoa]:
-    return list(db.scalars(query_pessoas(busca).offset(skip).limit(limit)).all())
+def list_pessoas(db: Session, skip: int = 0, limit: int = 50, busca: str | None = None,
+                 tipo: str | None = None) -> list[Pessoa]:
+    return list(db.scalars(query_pessoas(busca, tipo).offset(skip).limit(limit)).all())
 
 
 def get_pessoa(db: Session, pessoa_id: int) -> Pessoa | None:

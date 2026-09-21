@@ -140,11 +140,12 @@ def list_pessoas(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     busca: str | None = Query(None, description="Nome, e-mail, cidade, bairro, CPF/CNPJ ou telefone"),
+    tipo: str | None = Query(None, description="Filtrar por 'cliente', 'fornecedor' ou 'colaborador'"),
     db: Session = Depends(get_tenant_session),
     _user: CurrentUser = Depends(require_permission(Permissao.PESSOAS_LER)),
 ):
     """O total de registros filtrados vai no cabeçalho X-Total-Count."""
-    return pagina(db, service.query_pessoas(busca), resposta, skip, limit)
+    return pagina(db, service.query_pessoas(busca, tipo), resposta, skip, limit)
 
 
 @router.get("/pessoas/{pessoa_id}", response_model=PessoaRead)

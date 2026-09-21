@@ -6,6 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.tenant import TenantBase
 from app.modules.pessoas.models import Pessoa
+from app.modules.produtos.models import Produto
 
 
 class Venda(TenantBase):
@@ -74,3 +75,17 @@ class ItemVenda(TenantBase):
     quantidade: Mapped[Decimal] = mapped_column(Numeric(10, 3), nullable=False)
     preco_unitario: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+    produto: Mapped["Produto | None"] = relationship(lazy="selectin", viewonly=True)
+
+    @property
+    def produto_nome(self) -> str | None:
+        return self.produto.nome if self.produto else None
+
+    @property
+    def produto_sku(self) -> str | None:
+        return self.produto.sku if self.produto else None
+
+    @property
+    def produto_unidade(self) -> str | None:
+        return self.produto.unidade_medida if self.produto else None

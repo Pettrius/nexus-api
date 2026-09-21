@@ -13,6 +13,7 @@ Uso:
 """
 
 import random
+import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -29,6 +30,10 @@ from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
 from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
+
+# Reaproveita as regras da API (parcelamento e desconto) para a base nascer
+# com dados idênticos aos que o sistema geraria na tela.
+from app.modules.vendas.service import _calcular_desconto, _gerar_titulos_financeiros_venda
 
 # ── Helpers de Conexão e Banco ────────────────────────────────────────────────
 
@@ -157,6 +162,162 @@ PRODUTOS_CATALOGO = [
 ]
 
 
+# ── Volume da base ────────────────────────────────────────────────────────────
+# Paginação, busca e filtros só mostram o que fazem com volume: a base nasce
+# com tamanho de operação real, não com meia dúzia de registros de vitrine.
+
+TOTAL_CLIENTES = 130
+TOTAL_PRODUTOS = 70
+TOTAL_VENDAS = 420
+MESES_DE_HISTORICO = 14
+
+_PRIMEIROS_NOMES = [
+    "Ana", "Bruno", "Carla", "Daniel", "Eduarda", "Felipe", "Gabriela", "Henrique",
+    "Isabela", "João", "Larissa", "Marcelo", "Natália", "Otávio", "Patrícia",
+    "Rafael", "Sabrina", "Thiago", "Vanessa", "William", "Beatriz", "Caio",
+    "Débora", "Everton", "Fernanda", "Gustavo", "Helena", "Igor", "Juliana", "Leandro",
+]
+
+_SOBRENOMES = [
+    "Almeida", "Barbosa", "Cardoso", "Dias", "Esteves", "Ferreira", "Gonçalves",
+    "Henriques", "Ibrahim", "Junqueira", "Lacerda", "Machado", "Nogueira", "Oliveira",
+    "Pereira", "Quintão", "Ribeiro", "Santos", "Teixeira", "Vasconcelos",
+]
+
+_RAMOS_PJ = [
+    ("Mercado", "compras"), ("Padaria", "contato"), ("Auto Center", "financeiro"),
+    ("Papelaria", "vendas"), ("Farmácia", "compras"), ("Lanchonete", "contato"),
+    ("Construtora", "suprimentos"), ("Transportadora", "financeiro"),
+    ("Consultório Odontológico", "adm"), ("Pet Shop", "contato"),
+    ("Salão de Beleza", "contato"), ("Academia", "adm"), ("Hotel", "reservas"),
+    ("Gráfica", "orcamentos"), ("Lavanderia", "contato"),
+]
+
+_MARCAS_PJ = [
+    "São Jorge", "Bom Preço", "Primavera", "Central", "Horizonte", "Aliança",
+    "Serra Verde", "Mantiqueira", "Vale do Sapucaí", "Estrela", "Bandeirantes",
+    "Progresso", "Ouro Fino", "Minas Sul", "Monte Belo",
+]
+
+_CIDADES = [
+    ("Santa Rita do Sapucaí", "MG"), ("Itajubá", "MG"), ("Pouso Alegre", "MG"),
+    ("Varginha", "MG"), ("Alfenas", "MG"), ("Poços de Caldas", "MG"),
+    ("Campinas", "SP"), ("São Paulo", "SP"), ("Ribeirão Preto", "SP"),
+    ("São José dos Campos", "SP"),
+]
+
+_BAIRROS = [
+    "Centro", "Jardim Alvorada", "Vila Rica", "Santa Luzia", "Boa Vista",
+    "São Sebastião", "Jardim Europa", "Vila Nova", "Parque Industrial", "Bela Vista",
+]
+
+_LOGRADOUROS = [
+    "Rua das Acácias", "Avenida Brasil", "Rua Coronel Nogueira", "Avenida Getúlio Vargas",
+    "Rua São João", "Rua Sete de Setembro", "Avenida das Nações", "Rua Minas Gerais",
+    "Rua Prudente de Morais", "Avenida Presidente Vargas",
+]
+
+# Peças para gerar catálogo: (familia, marcas, modelos, custo base, margem)
+_FAMILIAS_PRODUTO = [
+    ("Monitor", ["LG", "Samsung", "AOC", "Philips"], ['21.5"', '23.8"', '27"', '32"'], 620.0, 1.55, 4),
+    ("SSD", ["Kingston", "Crucial", "WD", "Sandisk"], ["240GB", "480GB", "1TB", "2TB"], 180.0, 1.6, 6),
+    ("Memória DDR4", ["Kingston", "Corsair", "XPG"], ["8GB 2666MHz", "16GB 3200MHz", "32GB 3600MHz"], 160.0, 1.7, 6),
+    ("Fonte ATX", ["Corsair", "Cooler Master", "Redragon"], ["500W", "650W 80 Plus", "750W Modular"], 240.0, 1.6, 2),
+    ("Impressora", ["Epson", "HP", "Brother"], ["Multifuncional", "Laser Mono", "Tanque de Tinta"], 780.0, 1.5, 0),
+    ("Nobreak", ["APC", "SMS", "Ragtech"], ["700VA", "1200VA", "1500VA Senoidal"], 520.0, 1.55, 2),
+    ("Roteador", ["TP-Link", "Intelbras", "Mercusys"], ["AC1200", "AX1800 Wi-Fi 6", "Mesh 2 unidades"], 210.0, 1.65, 1),
+    ("Cabo de Rede", ["Furukawa", "Nexans", "Intelbras"], ["Cat5e 10m", "Cat6 20m", "Cat6 50m"], 45.0, 1.9, 1),
+    ("Headset", ["HyperX", "Logitech", "JBL"], ["Stereo", "7.1 USB", "Bluetooth"], 190.0, 1.7, 3),
+    ("Webcam", ["Logitech", "Multilaser", "Intelbras"], ["HD 720p", "Full HD 1080p", "4K"], 160.0, 1.75, 3),
+]
+
+
+def _sem_acento(texto: str) -> str:
+    """Domínio de e-mail não tem acento nem espaço."""
+    normalizado = unicodedata.normalize("NFKD", texto)
+    return "".join(c for c in normalizado if c.isalnum())
+
+
+def _documentos_unicos(gerador, quantidade: int) -> list[str]:
+    """CPF/CNPJ repetido quebra o cadastro: garante que cada um sai uma vez só."""
+    vistos: set[str] = set()
+    while len(vistos) < quantidade:
+        vistos.add(gerador())
+    return list(vistos)
+
+
+def _endereco_aleatorio() -> dict:
+    cidade, uf = random.choice(_CIDADES)
+    return {
+        "cep": f"{random.randint(10000, 99999)}{random.randint(100, 999)}",
+        "logradouro": random.choice(_LOGRADOUROS),
+        "numero": str(random.randint(10, 1990)),
+        "bairro": random.choice(_BAIRROS),
+        "cidade": cidade,
+        "uf": uf,
+    }
+
+
+def _clientes_gerados(quantidade: int) -> list[tuple]:
+    """Completa a carteira de clientes no mesmo formato de CLIENTES_DADOS."""
+    if quantidade <= 0:
+        return []
+
+    gerados = []
+    docs_pf = _documentos_unicos(_gen_cpf, quantidade)
+    docs_pj = _documentos_unicos(_gen_cnpj, quantidade)
+
+    for indice in range(quantidade):
+        cidade, uf = random.choice(_CIDADES)
+        # Dois terços pessoa física, como na maioria das lojas de balcão.
+        if random.random() < 0.66:
+            nome = f"{random.choice(_PRIMEIROS_NOMES)} {random.choice(_SOBRENOMES)} {random.choice(_SOBRENOMES)}"
+            partes = [_sem_acento(parte) for parte in nome.lower().split()]
+            email = f"{partes[0]}.{partes[-1]}{random.randint(1, 99)}@gmail.com"
+            gerados.append((nome, docs_pf[indice], email, _telefone_aleatorio(), cidade, uf, True))
+        else:
+            ramo, prefixo = random.choice(_RAMOS_PJ)
+            nome = f"{ramo} {random.choice(_MARCAS_PJ)}"
+            dominio = _sem_acento(nome.lower())[:18]
+            gerados.append((nome, docs_pj[indice], f"{prefixo}@{dominio}.com.br",
+                            _telefone_aleatorio(), cidade, uf, False))
+
+    return gerados
+
+
+def _telefone_aleatorio() -> str:
+    ddd = random.choice(["35", "11", "19", "31", "12"])
+    return f"{ddd}9{random.randint(10000000, 99999999)}"
+
+
+def _produtos_gerados(quantidade: int, total_fornecedores: int) -> list[tuple]:
+    """Completa o catálogo no mesmo formato de PRODUTOS_CATALOGO."""
+    if quantidade <= 0:
+        return []
+
+    combinacoes = [
+        (familia, marca, modelo, custo, margem, forn)
+        for familia, marcas, modelos, custo, margem, forn in _FAMILIAS_PRODUTO
+        for marca in marcas
+        for modelo in modelos
+    ]
+    random.shuffle(combinacoes)
+
+    gerados = []
+    for indice, (familia, marca, modelo, custo_base, margem, forn) in enumerate(combinacoes[:quantidade]):
+        custo = round(custo_base * random.uniform(0.85, 1.45), 2)
+        venda = round(custo * margem, 2)
+        minimo = float(random.choice([2, 3, 4, 5, 8]))
+        # Um em cada oito nasce em ruptura, para a tela de estoque ter o que mostrar.
+        saldo = 0.0 if indice % 8 == 0 else float(random.randint(4, 60))
+        sku = f"{familia[:3].upper()}-{marca[:3].upper()}-{indice:03d}"
+        nome = f"{familia} {marca} {modelo}"
+        descricao = f"{familia} {marca} {modelo} com garantia de 12 meses do fabricante"
+        gerados.append((nome, sku, custo, venda, minimo, saldo, descricao, forn % total_fornecedores))
+
+    return gerados
+
+
 # ── Execução Principal do Seed ────────────────────────────────────────────────
 
 def run_seed() -> None:
@@ -283,6 +444,22 @@ def run_seed() -> None:
         db.flush()
         db.add(Usuario(pessoa_id=p_admin.id, email="admin@demo.com", senha_hash=hash_password("admin123"), ativo=True))
 
+        # Financeiro (o papel existia sem ninguém para exercitá-lo)
+        p_fin = Pessoa(
+            nome="Renata Lopes Financeiro",
+            cpf_cnpj=_gen_cpf(),
+            email="financeiro@demo.com",
+            telefone="35998877665",
+            is_funcionario=True,
+            role_id=role_financeiro.id,
+            ativo=True,
+            **_endereco_aleatorio(),
+        )
+        db.add(p_fin)
+        db.flush()
+        db.add(Usuario(pessoa_id=p_fin.id, email="financeiro@demo.com",
+                       senha_hash=hash_password("fin123"), ativo=True))
+
         # 3 Vendedores
         vendedores_dados = [
             ("Lucas Sales Oliveira", "vendedor1@demo.com", "35991112233"),
@@ -314,31 +491,42 @@ def run_seed() -> None:
                 email=f_email,
                 telefone=f_tel,
                 is_fornecedor=True,
-                ativo=True
+                ativo=True,
+                **_endereco_aleatorio(),
             )
             db.add(forn)
             fornecedores.append((forn, f_prazo, f_obs))
         db.flush()
 
-        # Clientes
+        # Clientes: os escritos à mão mais os gerados, até fechar o volume.
         clientes = []
-        for c_nome, c_doc, c_email, c_tel, _c_cid, _c_uf, _c_is_pf in CLIENTES_DADOS:
+        carteira = CLIENTES_DADOS + _clientes_gerados(TOTAL_CLIENTES - len(CLIENTES_DADOS))
+        for indice, (c_nome, c_doc, c_email, c_tel, c_cid, c_uf, _c_is_pf) in enumerate(carteira):
+            endereco = _endereco_aleatorio()
+            endereco["cidade"], endereco["uf"] = c_cid, c_uf
             cli = Pessoa(
                 nome=c_nome,
                 cpf_cnpj=c_doc,
                 email=c_email,
                 telefone=c_tel,
                 is_cliente=True,
-                ativo=True
+                # Um punhado de inativos: o filtro de situação precisa ter o que filtrar.
+                ativo=indice % 17 != 0,
+                **endereco,
             )
             db.add(cli)
             clientes.append(cli)
         db.flush()
+        clientes_ativos = [c for c in clientes if c.ativo]
+        print(f"  [OK] {len(clientes)} clientes e {len(fornecedores)} fornecedores cadastrados.")
 
         # ── 3. Catálogo de Produtos e Cotações com Fornecedores ───────────────
         print("[5/9] Cadastrando Catálogo de Produtos, Saldos e Vínculos com Fornecedores...")
         produtos_obj = []
-        for p_nome, p_sku, p_custo, p_venda, p_min, p_saldo, p_desc, forn_idx in PRODUTOS_CATALOGO:
+        catalogo = PRODUTOS_CATALOGO + _produtos_gerados(
+            TOTAL_PRODUTOS - len(PRODUTOS_CATALOGO), len(fornecedores)
+        )
+        for p_nome, p_sku, p_custo, p_venda, p_min, p_saldo, p_desc, forn_idx in catalogo:
             forn_principal, forn_prazo, _ = fornecedores[forn_idx]
             prod = Produto(
                 nome=p_nome,
@@ -356,6 +544,7 @@ def run_seed() -> None:
             db.add(prod)
             produtos_obj.append((prod, forn_idx))
         db.flush()
+        print(f"  [OK] {len(produtos_obj)} produtos no catálogo.")
 
         # Vincula fornecedores e gera fornecedores alternativos para cotação comparativa
         for prod, forn_idx in produtos_obj:
@@ -384,176 +573,226 @@ def run_seed() -> None:
                 )
                 db.add(pf2)
 
-        # ── 4. Histórico de Movimentações de Estoque ───────────────────────────
-        print("[6/9] Registrando Entradas de Estoque Inicial e Histórico...")
-        data_base_inicial = datetime.now() - timedelta(days=90)
+        # ── 4. Estoque inicial e histórico de movimentações ───────────────────
+        print("[6/9] Registrando entradas de estoque e reposições...")
+        inicio_periodo = datetime.now() - timedelta(days=30 * MESES_DE_HISTORICO)
+
+        # Saldo corrente por produto: o estoque final tem que fechar com o
+        # histórico de movimentações, senão o extrato do produto mente.
+        saldo: dict[int, Decimal] = {}
         for prod, _ in produtos_obj:
-            qtd_inicial = prod.saldo_atual + Decimal(str(random.randint(15, 35)))
-            mov = MovimentacaoEstoque(
+            entrada_inicial = Decimal(str(random.randint(40, 160)))
+            db.add(MovimentacaoEstoque(
                 produto_id=prod.id,
                 usuario_id=p_admin.id,
                 tipo_movimentacao="entrada",
-                quantidade=qtd_inicial,
+                quantidade=entrada_inicial,
                 preco_unitario=prod.preco_custo,
-                motivo="Estoque Inicial / Aquisição de Lote",
-                data_movimentacao=data_base_inicial
-            )
-            db.add(mov)
+                motivo="Estoque inicial / aquisição de lote",
+                data_movimentacao=inicio_periodo,
+            ))
+            saldo[prod.id] = entrada_inicial
+
+        # Nem todo item é reposto: ponta de estoque e descontinuado existem, e
+        # são eles que vão aparecer como crítico/ruptura no fim do período.
+        sem_reposicao = {
+            prod.id for prod, _ in random.sample(produtos_obj, k=max(1, len(produtos_obj) // 5))
+        }
         db.flush()
 
-        # ── 5. Simulação de 160+ Vendas Temporais e Pagamentos ─────────────────
-        print("[7/9] Simulando 160 Vendas realistas nos últimos 90 dias até hoje...")
+        # ── 5. Vendas distribuídas no tempo ───────────────────────────────────
+        print(f"[7/9] Simulando {TOTAL_VENDAS} vendas nos últimos {MESES_DE_HISTORICO} meses...")
         hoje = datetime.now()
-        data_inicio_vendas = hoje - timedelta(days=88)
+        # Em ordem cronológica: o estoque precisa fazer sentido ao longo do período.
+        datas_das_vendas = sorted(_random_date(inicio_periodo, hoje) for _ in range(TOTAL_VENDAS))
 
-        total_vendas_gerar = 160
         numero_venda_seq = 1001
+        por_status = {"concluida": 0, "prospecto": 0, "cancelada": 0}
+        mes_corrente = None
 
-        for _ in range(total_vendas_gerar):
-            # Distribui vendas com maior concentração nos últimos 30 dias
-            if random.random() < 0.65:
-                # 65% das vendas nos últimos 30 dias
-                v_data = _random_date(hoje - timedelta(days=30), hoje)
-            else:
-                # 35% das vendas entre 90 e 30 dias atrás
-                v_data = _random_date(data_inicio_vendas, hoje - timedelta(days=30))
+        for v_data in datas_das_vendas:
+            # Reposição no começo de cada mês do que ficou abaixo do mínimo.
+            if mes_corrente != (v_data.year, v_data.month):
+                mes_corrente = (v_data.year, v_data.month)
+                for prod, _ in produtos_obj:
+                    if prod.id in sem_reposicao:
+                        continue
+                    if saldo[prod.id] > prod.estoque_minimo or random.random() > 0.7:
+                        continue
+                    reposicao = Decimal(str(random.randint(20, 60)))
+                    db.add(MovimentacaoEstoque(
+                        produto_id=prod.id,
+                        usuario_id=p_admin.id,
+                        tipo_movimentacao="entrada",
+                        quantidade=reposicao,
+                        preco_unitario=prod.preco_custo,
+                        motivo="Reposição de estoque",
+                        data_movimentacao=v_data,
+                    ))
+                    saldo[prod.id] += reposicao
 
             vendedor = random.choice(vendedores)
-            cliente = random.choice(clientes)
+            cliente = random.choice(clientes_ativos)
 
-            # Define status com proporção realista
-            sorteio_status = random.random()
-            if sorteio_status < 0.86:
+            sorteio = random.random()
+            if sorteio < 0.84:
                 status_venda = "concluida"
-            elif sorteio_status < 0.94:
-                status_venda = "prospecto"  # Orçamento em aberto
+            elif sorteio < 0.93:
+                status_venda = "prospecto"  # orçamento em aberto
             else:
                 status_venda = "cancelada"
 
-            # Seleciona de 1 a 4 produtos aleatórios
-            qtd_itens = random.randint(1, 4)
-            prods_selecionados = random.sample([p for p, _ in produtos_obj], qtd_itens)
+            # Itens: só entra o que o estoque do dia comporta.
+            itens_buffer = []
+            subtotal = Decimal("0.00")
+            for prod in random.sample([p for p, _ in produtos_obj], random.randint(1, 4)):
+                quantidade = Decimal(str(random.randint(1, 3)))
+                if status_venda == "concluida" and saldo[prod.id] < quantidade:
+                    continue
+                itens_buffer.append((prod, quantidade, prod.preco_venda))
+                subtotal += quantidade * prod.preco_venda
+                if status_venda == "concluida":
+                    saldo[prod.id] -= quantidade
 
-            valor_sem_desconto = Decimal("0.00")
-            itens_venda_buffer = []
+            if not itens_buffer:
+                continue  # tudo em ruptura naquele dia
 
-            for p_item in prods_selecionados:
-                qtd_comprada = Decimal(str(random.randint(1, 3)))
-                preco_unit = p_item.preco_venda
-                subtotal = qtd_comprada * preco_unit
-                valor_sem_desconto += subtotal
+            # Desconto comercial: parte em percentual, parte em reais — os dois
+            # caminhos existem na tela e os dois precisam aparecer na base.
+            desconto_tipo, percentual, desconto_reais = "percentual", Decimal("0"), Decimal("0")
+            if random.random() < 0.38:
+                if random.random() < 0.5:
+                    percentual = Decimal(str(random.choice([3, 5, 8, 10])))
+                else:
+                    desconto_tipo = "valor"
+                    teto = (subtotal * Decimal("0.2")).quantize(Decimal("0.01"))
+                    desconto_reais = min(Decimal(str(random.choice([10, 25, 50, 100]))), teto)
 
-                itens_venda_buffer.append((p_item, qtd_comprada, preco_unit, subtotal))
+            desconto, percentual_efetivo = _calcular_desconto(subtotal, desconto_tipo, percentual, desconto_reais)
+            total = (subtotal - desconto).quantize(Decimal("0.01"))
 
-            # Desconto comercial realista (0% a 10%)
-            desconto_pct = Decimal("0.00")
-            if random.random() < 0.35:
-                desconto_pct = Decimal(str(random.choice([3, 5, 8, 10])))
+            # Uma forma de pagamento, às vezes duas (venda dividida no caixa).
+            formas_da_venda = [random.choice(formas_pagto_list)]
+            if random.random() < 0.15:
+                formas_da_venda.append(random.choice(formas_pagto_list))
 
-            valor_com_desconto = valor_sem_desconto * (Decimal("1.00") - (desconto_pct / Decimal("100.00")))
-            valor_com_desconto = round(valor_com_desconto, 2)
+            valores = [(total / len(formas_da_venda)).quantize(Decimal("0.01")) for _ in formas_da_venda]
+            valores[0] += total - sum(valores)  # a sobra dos centavos fica na primeira
 
-            # Escolha da Forma de Pagamento
-            fp = random.choice(formas_pagto_list)
-            taxa_pag = (valor_com_desconto * (fp.taxa_percentual / Decimal("100.00"))) + fp.taxa_fixa
-            taxa_pag = round(taxa_pag, 2)
-            valor_liquido = valor_com_desconto - taxa_pag
+            pagamentos_buffer = []
+            taxa_total = Decimal("0.00")
+            for forma, valor_pago in zip(formas_da_venda, valores, strict=True):
+                taxa = ((valor_pago * forma.taxa_percentual / Decimal("100")) + forma.taxa_fixa).quantize(Decimal("0.01"))
+                taxa_total += taxa
+                pagamentos_buffer.append((forma, valor_pago, taxa))
 
             venda = Venda(
                 numero_venda=numero_venda_seq,
                 cliente_id=cliente.id,
                 vendedor_id=vendedor.id,
-                valor_sem_desconto=valor_sem_desconto,
-                percentual_desconto=desconto_pct,
-                valor_com_desconto=valor_com_desconto,
-                valor_taxa_pagamento=taxa_pag,
-                valor_liquido=valor_liquido,
+                valor_sem_desconto=subtotal,
+                desconto_tipo=desconto_tipo,
+                desconto_valor=desconto_reais,
+                percentual_desconto=percentual_efetivo,
+                valor_com_desconto=total,
+                valor_taxa_pagamento=taxa_total,
+                valor_liquido=total - taxa_total,
                 status=status_venda,
                 data_venda=v_data,
-                observacoes=f"Pedido #{numero_venda_seq} via {fp.nome}" if status_venda != "prospecto" else "Orçamento comercial em análise"
+                observacoes=(
+                    "Orçamento comercial em análise" if status_venda == "prospecto"
+                    else f"Pedido #{numero_venda_seq} via {formas_da_venda[0].nome}"
+                ),
             )
             db.add(venda)
             db.flush()
 
-            # Salva Itens da Venda e Abate Estoque (se concluída)
-            for p_item, qtd_comprada, preco_unit, subtotal in itens_venda_buffer:
-                item_v = ItemVenda(
+            for prod, quantidade, preco in itens_buffer:
+                db.add(ItemVenda(
                     venda_id=venda.id,
-                    produto_id=p_item.id,
-                    quantidade=qtd_comprada,
-                    preco_unitario=preco_unit,
-                    subtotal=subtotal
-                )
-                db.add(item_v)
-
+                    produto_id=prod.id,
+                    quantidade=quantidade,
+                    preco_unitario=preco,
+                    subtotal=quantidade * preco,
+                ))
                 if status_venda == "concluida":
-                    # Registra saída de estoque
-                    mov = MovimentacaoEstoque(
-                        produto_id=p_item.id,
+                    db.add(MovimentacaoEstoque(
+                        produto_id=prod.id,
                         usuario_id=vendedor.id,
                         tipo_movimentacao="saida",
-                        quantidade=qtd_comprada,
-                        preco_unitario=preco_unit,
-                        motivo=f"Venda Pedido #{numero_venda_seq}",
+                        quantidade=quantidade,
+                        preco_unitario=preco,
+                        motivo=f"Venda pedido #{numero_venda_seq}",
                         referencia_tipo="venda",
                         referencia_id=venda.id,
-                        data_movimentacao=v_data
-                    )
-                    db.add(mov)
+                        data_movimentacao=v_data,
+                    ))
 
-            # Pagamento da Venda
-            vpag = VendaPagamento(
-                venda_id=venda.id,
-                forma_pagamento_id=fp.id,
-                valor=valor_com_desconto,
-                valor_taxa=taxa_pag,
-                valor_liquido=valor_liquido
-            )
-            db.add(vpag)
+            pagamentos_venda = []
+            for forma, valor_pago, taxa in pagamentos_buffer:
+                pagamento = VendaPagamento(
+                    venda_id=venda.id,
+                    forma_pagamento_id=forma.id,
+                    valor=valor_pago,
+                    valor_taxa=taxa,
+                    valor_liquido=valor_pago - taxa,
+                )
+                db.add(pagamento)
+                pagamentos_venda.append(pagamento)
             db.flush()
 
-            # Gera Título Financeiro correspondente para vendas concluídas
             if status_venda == "concluida":
-                dt_vencimento = v_data.date() + timedelta(days=fp.dias_recebimento)
-                hoje_date = hoje.date()
+                # Usa a mesma função da API: parcelamento, vencimentos e
+                # descrições saem idênticos aos de uma venda feita na tela.
+                _gerar_titulos_financeiros_venda(db, venda, pagamentos_venda)
 
-                # Se a venda foi no passado e o prazo já passou, é pago. Se for recente, pode estar pendente.
-                if dt_vencimento <= hoje_date:
-                    # 94% pago no prazo, 6% em atraso (inadimplência intencional para teste)
-                    if random.random() < 0.94 or (hoje_date - dt_vencimento).days < 3:
-                        tit_status = "pago"
-                        dt_pagto = dt_vencimento
-                    else:
-                        tit_status = "pendente"
-                        dt_pagto = None
-                else:
-                    tit_status = "pendente"
-                    dt_pagto = None
-
-                db.add(FinanceiroTitulo(
-                    tipo="receita",
-                    descricao=f"Recebimento Venda #{numero_venda_seq} - {cliente.nome[:30]}",
-                    categoria_id=cat_rec_vendas.id,
-                    valor=valor_liquido,
-                    data_vencimento=dt_vencimento,
-                    data_pagamento=dt_pagto,
-                    status=tit_status,
-                    forma_pagamento_id=fp.id,
-                    pessoa_id=cliente.id,
-                    venda_id=venda.id,
-                    observacoes=f"Venda faturada em {fp.nome}",
-                    data_criacao=v_data
-                ))
-
+            por_status[status_venda] += 1
             numero_venda_seq += 1
         db.flush()
 
+        # Ajustes de inventário (perda, avaria): acontecem de verdade e deixam
+        # alguns itens em ruptura — sem eles a tela de estoque fica sem alerta.
+        for prod, _ in random.sample(produtos_obj, k=max(1, len(produtos_obj) // 12)):
+            if saldo[prod.id] <= 0:
+                continue
+            db.add(MovimentacaoEstoque(
+                produto_id=prod.id,
+                usuario_id=p_admin.id,
+                tipo_movimentacao="saida",
+                quantidade=saldo[prod.id],
+                preco_unitario=prod.preco_custo,
+                motivo="Ajuste de inventário / avaria",
+                data_movimentacao=hoje - timedelta(days=random.randint(1, 20)),
+            ))
+            saldo[prod.id] = Decimal("0")
+
+        # Estoque final = entradas - saídas, produto a produto.
+        for prod, _ in produtos_obj:
+            prod.saldo_atual = saldo[prod.id]
+
+        # Liquidação dos recebimentos: o que venceu normalmente já foi pago, e
+        # uma fatia fica em aberto de propósito — é a inadimplência que a tela
+        # precisa ter para mostrar algo em "vencidos".
+        hoje_date = hoje.date()
+        titulos_de_venda = db.query(FinanceiroTitulo).filter(FinanceiroTitulo.venda_id.is_not(None)).all()
+        for titulo in titulos_de_venda:
+            titulo.categoria_id = cat_rec_vendas.id
+            if titulo.status == "pago" or titulo.data_vencimento >= hoje_date:
+                continue
+            if random.random() < 0.9:
+                titulo.status = "pago"
+                atraso = timedelta(days=random.randint(0, 3))
+                titulo.data_pagamento = min(titulo.data_vencimento + atraso, hoje_date)
+        db.flush()
+        print(f"  [OK] {sum(por_status.values())} vendas "
+              f"({por_status['concluida']} concluídas, {por_status['prospecto']} orçamentos, "
+              f"{por_status['cancelada']} canceladas) e {len(titulos_de_venda)} títulos de recebimento.")
+
         # ── 6. Contas a Pagar (Despesas Operacionais e Compras) ───────────────
         print("[8/9] Gerando Despesas Fixas, Compras de Mercadorias e Contas a Pagar...")
-        hoje_date = hoje.date()
 
-        # Despesas Fixas Recorrentes (Últimos 3 meses e Próximos 2 meses)
-        for offset_mes in range(-3, 3):
+        # Despesas fixas por todo o período do histórico, mais dois meses à frente.
+        for offset_mes in range(-MESES_DE_HISTORICO, 3):
             mes_ref = hoje_date.month + offset_mes
             ano_ref = hoje_date.year
             while mes_ref <= 0:
@@ -653,6 +892,19 @@ def run_seed() -> None:
         db.commit()
         print("  [OK] Dados persistidos com sucesso!")
 
+        resumo = {
+            "pessoas": db.query(Pessoa).count(),
+            "produtos": db.query(Produto).count(),
+            "produtos_criticos": db.query(Produto).filter(Produto.saldo_atual <= Produto.estoque_minimo).count(),
+            "vendas": db.query(Venda).count(),
+            "titulos": db.query(FinanceiroTitulo).count(),
+            "vencidos": db.query(FinanceiroTitulo).filter(
+                FinanceiroTitulo.status == "pendente",
+                FinanceiroTitulo.data_vencimento < date.today(),
+            ).count(),
+            "movimentacoes": db.query(MovimentacaoEstoque).count(),
+        }
+
     except Exception as exc:
         db.rollback()
         print(f"\n[ERRO CRÍTICO] Falha ao executar o seed: {exc}")
@@ -667,18 +919,20 @@ def run_seed() -> None:
     print("           SEED MOCK EXECUTADO COM 100% DE SUCESSO!               ")
     print("==================================================================")
     print("")
-    print("🏢 Empresa: INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA")
-    print("👥 Equipe:  Admin + 3 Vendedores (Lucas, Camila, Rafael)")
-    print("📦 Catálogo: 25 Produtos (17 Saudáveis, 5 Críticos, 3 Ruptura Total)")
-    print("🛒 Vendas:   160 Pedidos com itens, descontos e pagamentos")
-    print("💰 Finanças: Receitas & Despesas (Pagas, A Vencer e Inadimplência)")
+    print("  Empresa:   INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA")
+    print(f"  Pessoas:  {resumo['pessoas']} cadastros (clientes, fornecedores e equipe)")
+    print(f"  Catálogo: {resumo['produtos']} produtos — {resumo['produtos_criticos']} no mínimo ou abaixo")
+    print(f"  Vendas:   {resumo['vendas']} pedidos em {MESES_DE_HISTORICO} meses")
+    print(f"  Finanças: {resumo['titulos']} títulos — {resumo['vencidos']} vencidos em aberto")
+    print(f"  Estoque:  {resumo['movimentacoes']} movimentações registradas")
     print("")
     print("Credenciais de Acesso:")
     print("  Empresa (Tenant): demo")
-    print("  Administrador:    admin@demo.com    / admin123")
-    print("  Vendedores:       vendedor1@demo.com / vend123")
-    print("                    vendedor2@demo.com / vend123")
-    print("                    vendedor3@demo.com / vend123")
+    print("  Administrador:    admin@demo.com      / admin123")
+    print("  Financeiro:       financeiro@demo.com / fin123")
+    print("  Vendedores:       vendedor1@demo.com  / vend123")
+    print("                    vendedor2@demo.com  / vend123")
+    print("                    vendedor3@demo.com  / vend123")
     print("==================================================================")
     print("")
 
