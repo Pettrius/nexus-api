@@ -8,7 +8,14 @@ from pydantic import ValidationError
 
 from app.modules.financeiros import service as financeiro_service
 from app.modules.financeiros.models import CategoriaFinanceira, FinanceiroTitulo, FormaPagamento
-from app.modules.financeiros.schemas import TituloCreate, TituloUpdate
+from app.modules.financeiros.schemas import (
+    CategoriaCreate,
+    CategoriaUpdate,
+    FormaPagamentoCreate,
+    FormaPagamentoUpdate,
+    TituloCreate,
+    TituloUpdate,
+)
 from app.modules.produtos.models import Produto
 from app.modules.vendas import service as vendas_service
 from app.modules.vendas.schemas import VendaCreate, VendaUpdate
@@ -397,3 +404,136 @@ def test_edicao_nao_deixa_trocar_por_categoria_do_outro_tipo(db):
         financeiro_service.update_titulo(db, titulo, TituloUpdate(categoria_id=despesa.id))
 
     assert erro.value.status_code == 400
+
+
+# ── Testes Unitários de Formas de Pagamento e Categorias (Service) ───────────
+
+def test_crud_formas_de_pagamento_service(db):
+    # Criar
+    fp_dados = FormaPagamentoCreate(nome="Boleto Bancário 3x", dias_recebimento=2, numero_parcelas=3)
+    fp = financeiro_service.create_forma_pagamento(db, fp_dados)
+    assert fp.id is not None
+    assert fp.nome == "Boleto Bancário 3x"
+
+    # Listar e Buscar
+    lista = financeiro_service.list_formas_pagamento(db)
+    assert any(item.id == fp.id for item in lista)
+    assert financeiro_service.get_forma_pagamento(db, fp.id) is not None
+    assert financeiro_service.get_forma_pagamento(db, 99999) is None
+
+    # Atualizar
+    atualizada = financeiro_service.update_forma_pagamento(
+        db, fp, FormaPagamentoUpdate(nome="Boleto Bancário D+2")
+    )
+    assert atualizada.nome == "Boleto Bancário D+2"
+
+    # Excluir
+    fp_id = fp.id
+    financeiro_service.delete_forma_pagamento(db, fp)
+    assert financeiro_service.get_forma_pagamento(db, fp_id) is None
+
+
+def test_crud_categorias_financeiras_service(db):
+    # Criar
+    cat_dados = CategoriaCreate(nome="Hospedagem em Nuvem", tipo="despesa", descricao="Servidores AWS")
+    cat = financeiro_service.create_categoria(db, cat_dados)
+    assert cat.id is not None
+    assert cat.tipo == "despesa"
+
+    # Listar e Buscar
+    lista = financeiro_service.list_categorias(db)
+    assert any(c.id == cat.id for c in lista)
+    assert financeiro_service.get_categoria(db, cat.id) is not None
+    assert financeiro_service.get_categoria(db, 99999) is None
+
+    # Atualizar
+    atualizada = financeiro_service.update_categoria(
+        db, cat, CategoriaUpdate(descricao="Infraestrutura GCP e AWS")
+    )
+    assert atualizada.descricao == "Infraestrutura GCP e AWS"
+
+    # Excluir
+    cat_id = cat.id
+    financeiro_service.delete_categoria(db, cat)
+    assert financeiro_service.get_categoria(db, cat_id) is None
+
+
+def test_excluir_titulo_pendente_service(db):
+    t = financeiro_service.create_titulo(
+        db, TituloCreate(tipo="despesa", descricao="Conta de Luz", valor=Decimal("250.00"), data_vencimento=date.today())
+    )
+    t_id = t.id
+    financeiro_service.delete_titulo(db, t)
+    assert financeiro_service.get_titulo(db, t_id) is None
+
+
+def test_excluir_titulo_gerado_por_venda_lanca_409(db):
+    t = financeiro_service.create_titulo(
+        db, TituloCreate(tipo="receita", descricao="Parcela Venda", valor=Decimal("100.00"), data_vencimento=date.today())
+    )
+    t.venda_id = 999
+    db.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        financeiro_service.delete_titulo(db, t)
+    assert exc.value.status_code == 409
+    assert "gerado por uma venda" in exc.value.detail
+
+
+def test_obter_resumo_financeiro_service(db):
+    # Cria receita paga e despesa pendente
+    t_rec = financeiro_service.create_titulo(
+        db, TituloCreate(tipo="receita", descricao="Consultoria", valor=Decimal("1000.00"), data_vencimento=date.today())
+    )
+    financeiro_service.update_titulo(
+        db, t_rec, TituloUpdate(status="pago", data_pagamento=date.today(), valor_pago=Decimal("1000.00"))
+    )
+
+    financeiro_service.create_titulo(
+        db, TituloCreate(tipo="despesa", descricao="Material", valor=Decimal("300.00"), data_vencimento=date.today())
+    )
+
+    resumo = financeiro_service.resumo_financeiro(db)
+    assert resumo["total_recebido"] == Decimal("1000.00")
+    assert resumo["total_a_pagar"] == Decimal("300.00")
+    assert resumo["saldo_realizado"] == Decimal("1000.00")
+
+
+def test_list_titulos_filtros_busca_e_ordenacao_service(db):
+    cat = financeiro_service.create_categoria(
+        db, CategoriaCreate(nome="Serviços", tipo="receita")
+    )
+    t1 = financeiro_service.create_titulo(
+        db, TituloCreate(tipo="receita", descricao="Projeto Alpha", valor=Decimal("500.00"),
+                         data_vencimento=date.today() - timedelta(days=2), categoria_id=cat.id)
+    )
+    t2 = financeiro_service.create_titulo(
+        db, TituloCreate(tipo="receita", descricao="Projeto Beta", valor=Decimal("800.00"),
+                         data_vencimento=date.today() + timedelta(days=5), categoria_id=cat.id)
+    )
+
+    # Filtro de vencido
+    vencidos = financeiro_service.list_titulos(db, status="vencido")
+    assert any(t.id == t1.id for t in vencidos)
+    assert not any(t.id == t2.id for t in vencidos)
+
+    # Busca por texto na descrição
+    busca_alpha = financeiro_service.list_titulos(db, busca="Alpha")
+    assert len(busca_alpha) == 1
+    assert busca_alpha[0].id == t1.id
+
+    # Busca por id numérico com hash
+    busca_id = financeiro_service.list_titulos(db, busca=f"#{t1.id}")
+    assert len(busca_id) == 1
+    assert busca_id[0].id == t1.id
+
+    # Ordenações diferentes
+    ordem_asc = financeiro_service.list_titulos(db, ordem="vencimento_asc")
+    assert ordem_asc[0].data_vencimento <= ordem_asc[-1].data_vencimento
+
+    ordem_id_desc = financeiro_service.list_titulos(db, ordem="id_desc")
+    assert ordem_id_desc[0].id >= ordem_id_desc[-1].id
+
+
+
+

@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app.catalog import service as catalog_service
 from app.catalog.models import Tenant
-from app.catalog.schemas import TenantProvisionRequest
+from app.catalog.schemas import TenantCreate, TenantProvisionRequest
 from app.core.permissions import PERMISSOES_VENDEDOR
 from app.core.security import decode_token, verify_password
 from app.modules.empresa.models import Empresa
@@ -213,3 +213,50 @@ def test_banco_novo_nasce_marcado_na_revisao_atual(provisionar, db):
     gravada = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
     head = ScriptDirectory.from_config(Config(str(INI_TENANT))).get_current_head()
     assert gravada == head
+
+
+def test_catalog_crud_service(catalog_db):
+    assert len(catalog_service.list_tenants(catalog_db)) == 0
+
+    novo = catalog_service.create_tenant(
+        catalog_db,
+        TenantCreate(
+            identificador="loja_beta",
+            nome="Loja Beta",
+            db_name="nexus_tenant_loja_beta",
+            db_user="root",
+            db_senha="senhaSuperSecreta123",
+        ),
+    )
+    assert novo.id is not None
+    assert novo.identificador == "loja_beta"
+    assert novo.db_senha_cifrada is not None
+    assert novo.ativo is True
+
+    # Busca por ID e por identificador
+    por_id = catalog_service.get_tenant_by_id(catalog_db, novo.id)
+    assert por_id is not None
+    assert por_id.identificador == "loja_beta"
+
+    por_ident = catalog_service.get_tenant_by_identificador(catalog_db, "  LOJA_BETA  ")
+    assert por_ident is not None
+    assert por_ident.id == novo.id
+
+    # Listagem
+    lista = catalog_service.list_tenants(catalog_db)
+    assert len(lista) == 1
+
+    # Atualização de status
+    desativado = catalog_service.update_tenant_status(catalog_db, novo, False)
+    assert desativado.ativo is False
+
+
+def test_remover_banco_do_tenant_log_on_exception(monkeypatch):
+    class MockEngine:
+        def connect(self):
+            raise RuntimeError("Database unreachable")
+
+    monkeypatch.setattr("app.database.catalog.engine", MockEngine())
+    # Não deve levantar exceção, apenas logar
+    catalog_service._remover_banco_do_tenant("db_teste_inexistente")
+

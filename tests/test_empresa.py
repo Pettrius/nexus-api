@@ -5,8 +5,9 @@ from pydantic import ValidationError
 
 from app.core.deps import CurrentUser, get_current_user, get_tenant_session
 from app.main import app
+from app.modules.empresa import service as empresa_service
 from app.modules.empresa.models import Empresa
-from app.modules.empresa.schemas import EmpresaUpdate
+from app.modules.empresa.schemas import EmpresaCreate, EmpresaUpdate
 from tests.conftest import TENANT_ID_TESTE, criar_funcionario
 
 CNPJ_VALIDO = "11.222.333/0001-81"
@@ -90,3 +91,26 @@ def test_nao_existe_rota_para_excluir_a_empresa(db, papeis, empresa):
         assert _cliente(db, admin, papeis["Administrador"]).delete("/empresa/").status_code == 405
     finally:
         app.dependency_overrides.clear()
+
+
+def test_empresa_service_crud(db):
+    assert empresa_service.get_empresa(db) is None
+    criada = empresa_service.create_empresa(
+        db, EmpresaCreate(nome="Empresa Matriz", cnpj=CNPJ_VALIDO)
+    )
+    assert criada.id is not None
+    assert criada.nome == "Empresa Matriz"
+
+    obtida = empresa_service.get_empresa(db)
+    assert obtida is not None
+    assert obtida.id == criada.id
+
+    por_id = empresa_service.get_empresa_by_id(db, criada.id)
+    assert por_id is not None
+    assert por_id.nome == "Empresa Matriz"
+
+    atualizada = empresa_service.update_empresa(
+        db, criada, EmpresaUpdate(nome="Empresa Filial 1")
+    )
+    assert atualizada.nome == "Empresa Filial 1"
+

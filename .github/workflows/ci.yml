@@ -26,4 +26,4 @@ jobs:
 
       - name: Testes
         # Os testes rodam em SQLite na memória: não precisam de MySQL nem de .env.
-        run: pytest -q
+        run: pytest --cov=app --cov-report=term-missing --cov-fail-under=80

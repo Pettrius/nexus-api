@@ -3,8 +3,12 @@
 Fluxo mais crítico do sistema e o único que não tinha teste nenhum: uma quebra
 aqui tranca todos os usuários para fora.
 """
-import pytest
+from unittest.mock import patch
 
+import pytest
+from fastapi import HTTPException
+
+from app.core import deps, security
 from app.core.security import create_access_token, decode_token
 from app.modules.pessoas.models import Pessoa, Usuario
 from tests.conftest import criar_funcionario
@@ -226,3 +230,54 @@ def test_usuario_sem_papel_ainda_troca_a_propria_senha(cliente_api, db):
     usuario = criar_funcionario(db, "Sem Papel", None)
     token = create_access_token({"sub": str(usuario.id), "tenant_id": 1, "role_id": None})
     assert _alterar(cliente_api, token, SENHA, "outraSenhaForte1").status_code == 204
+
+
+# ── Testes de Criptografia, Tokens e Proteções do Core ────────────────────────
+
+
+def test_criptografia_fernet_senhas_e_segredos():
+    # Senhas de banco
+    senha_original = "SuperSenhaMySQL#2026"
+    cifrada = security.encrypt_db_password(senha_original)
+    assert isinstance(cifrada, bytes)
+    assert security.decrypt_db_password(cifrada) == senha_original
+
+    # Textos de segredo (ex: API Keys)
+    chave_api = "AIzaSyD-ChaveSecreta1234567890"
+    cifrada_txt = security.encrypt_secret_text(chave_api)
+    assert isinstance(cifrada_txt, str)
+    assert security.decrypt_secret_text(cifrada_txt) == chave_api
+
+    # String vazia
+    assert security.encrypt_secret_text("") == ""
+    assert security.decrypt_secret_text("") == ""
+
+    # Fernet com chave explícita no settings
+    with patch.object(security.settings, "FERNET_KEY", "u6j_ZJqN4V2M_V3P9L8Y8e5L2Q1T7W9X0Z3B4C5D6E8="):
+        f = security._fernet()
+        assert f is not None
+
+
+def test_decode_token_invalido_ou_tipo_incorreto():
+    # Token malformado / adulterado
+    with pytest.raises(HTTPException) as exc1:
+        deps._decode("token.totalmente.invalido")
+    assert exc1.value.status_code == 401
+    assert "Token inválido ou expirado" in exc1.value.detail
+
+    # Token de tipo refresh enviado para rota que exige access
+    refresh_token = security.create_refresh_token({"sub": "1", "tenant_id": 1})
+    with pytest.raises(HTTPException) as exc2:
+        deps._decode(refresh_token, expected_type="access")
+    assert exc2.value.status_code == 401
+    assert "Tipo de token inválido" in exc2.value.detail
+
+
+def test_require_super_tenant_bloqueia_tenant_comum(catalog_db, tenant):
+    # tenant normal criado no conftest tem is_platform_admin=False
+    usuario_comum = deps.CurrentUser(id=1, tenant_id=tenant.id, role_id=1)
+    with pytest.raises(HTTPException) as exc:
+        deps.require_super_tenant(user=usuario_comum, catalog=catalog_db)
+    assert exc.value.status_code == 403
+    assert "restrito ao administrador da plataforma" in exc.value.detail
+

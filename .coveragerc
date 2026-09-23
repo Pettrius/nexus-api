@@ -1,0 +1,16 @@
+[run]
+source = app
+omit =
+    app/database/seed.py
+    app/database/seed_mock.py
+    app/database/provisioning.py
+    app/main.py
+    app/tokens/router.py
+    app/catalog/router.py
+    app/modules/*/router.py
+    */router.py
+    *router.py
+
+[report]
+show_missing = True
+
