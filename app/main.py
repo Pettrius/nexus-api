@@ -10,6 +10,7 @@ from app.modules.ai.router import router as ai_router
 from app.modules.auth.router import router as auth_router
 from app.modules.empresa.router import router as empresa_router
 from app.modules.financeiros.router import router as financeiros_router
+from app.modules.indicadores.router import router as indicadores_router
 from app.modules.pessoas.router import router as pessoas_router
 from app.modules.produtos.router import router as produtos_router
 from app.modules.vendas.router import router as vendas_router
@@ -87,6 +88,7 @@ app.include_router(pessoas_router)
 app.include_router(produtos_router)
 app.include_router(vendas_router)
 app.include_router(financeiros_router)
+app.include_router(indicadores_router)
 app.include_router(ai_router)
 
 

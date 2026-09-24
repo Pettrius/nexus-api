@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.tenant import TenantBase
@@ -30,6 +30,12 @@ class CategoriaFinanceira(TenantBase):
     nome: Mapped[str] = mapped_column(String(100), nullable=False)
     tipo: Mapped[str] = mapped_column(Enum("receita", "despesa", name="tipo_categoria"), nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text)
+    # Compra de mercadoria para revenda. Não é despesa do resultado: o custo do
+    # que foi vendido já entra pelo CMV, e contar as duas coisas debitaria a
+    # mesma mercadoria duas vezes do lucro.
+    custo_mercadoria: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+    )
 
 
 class FinanceiroTitulo(TenantBase):

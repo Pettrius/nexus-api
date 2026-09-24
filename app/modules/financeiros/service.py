@@ -72,7 +72,14 @@ def get_categoria(db: Session, cat_id: int) -> CategoriaFinanceira | None:
     return db.get(CategoriaFinanceira, cat_id)
 
 
+MSG_CUSTO_MERCADORIA_EM_RECEITA = (
+    "Só categorias de despesa podem ser marcadas como compra de mercadoria."
+)
+
+
 def create_categoria(db: Session, data: CategoriaCreate) -> CategoriaFinanceira:
+    if data.tipo == "receita" and data.custo_mercadoria:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MSG_CUSTO_MERCADORIA_EM_RECEITA)
     cat = CategoriaFinanceira(**data.model_dump())
     db.add(cat)
     db.commit()
@@ -81,7 +88,16 @@ def create_categoria(db: Session, data: CategoriaCreate) -> CategoriaFinanceira:
 
 
 def update_categoria(db: Session, cat: CategoriaFinanceira, data: CategoriaUpdate) -> CategoriaFinanceira:
-    for campo, valor in data.model_dump(exclude_unset=True).items():
+    campos = data.model_dump(exclude_unset=True)
+    tipo_final = campos.get("tipo", cat.tipo)
+
+    if tipo_final == "receita":
+        if campos.get("custo_mercadoria"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MSG_CUSTO_MERCADORIA_EM_RECEITA)
+        # Virou receita: a marcação de compra de mercadoria deixa de fazer sentido.
+        campos["custo_mercadoria"] = False
+
+    for campo, valor in campos.items():
         setattr(cat, campo, valor)
     db.commit()
     db.refresh(cat)

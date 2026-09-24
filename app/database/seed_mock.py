@@ -379,7 +379,10 @@ def run_seed() -> None:
         # Categorias Financeiras
         cat_rec_vendas = CategoriaFinanceira(nome="Vendas de Produtos", tipo="receita", descricao="Faturamento de vendas no balcão e online")
         cat_rec_servicos = CategoriaFinanceira(nome="Serviços Técnicos e Manutenção", tipo="receita", descricao="Mão de obra e suporte técnico")
-        cat_desp_compras = CategoriaFinanceira(nome="Compras de Mercadorias / Estoque", tipo="despesa", descricao="Pagamentos a fornecedores de produtos")
+        cat_desp_compras = CategoriaFinanceira(nome="Compras de Mercadorias / Estoque", tipo="despesa",
+                                               descricao="Pagamentos a fornecedores de produtos",
+                                               # entra no CMV, não nas despesas do resultado
+                                               custo_mercadoria=True)
         cat_desp_fixas = CategoriaFinanceira(nome="Despesas Operacionais & Fixas", tipo="despesa", descricao="Aluguel, luz, internet e condomínio")
         cat_desp_folha = CategoriaFinanceira(nome="Folha de Pagamento & Pró-labore", tipo="despesa", descricao="Salários e retiradas de sócios")
         cat_desp_impostos = CategoriaFinanceira(nome="Impostos & Taxas Fiscais", tipo="despesa", descricao="Simples Nacional e tributos")

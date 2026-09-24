@@ -44,6 +44,8 @@ class CategoriaBase(BaseModel):
     nome: str
     tipo: Literal["receita", "despesa"]
     descricao: str | None = None
+    # Só vale para despesa: compra de mercadoria para revenda (entra no CMV).
+    custo_mercadoria: bool = False
 
 
 class CategoriaCreate(CategoriaBase):
@@ -54,6 +56,7 @@ class CategoriaUpdate(BaseModel):
     nome: str | None = None
     tipo: Literal["receita", "despesa"] | None = None
     descricao: str | None = None
+    custo_mercadoria: bool | None = None
 
 
 class CategoriaRead(CategoriaBase):

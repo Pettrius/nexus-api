@@ -1,5 +1,4 @@
 """Skills do Agente de IA para análise de Vendas, Pedidos e Faturamento."""
-from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -7,44 +6,32 @@ from sqlalchemy.orm import Session
 from app.core.permissions import Permissao
 from app.modules.ai.skills.base import skill
 from app.modules.ai.skills.periodo import parametros_periodo, resolver_periodo, variacao
+from app.modules.indicadores.service import TotaisVendas, totais_vendas_por_status
 from app.modules.pessoas.models import Pessoa
 from app.modules.produtos.models import Produto
 from app.modules.vendas.models import ItemVenda, Venda
 
 
 def _totais_vendas(db: Session, periodo) -> dict:
-    """Totais por status, agregados no banco.
+    """Totais por status, com a mesma conta que o dashboard usa.
 
-    A soma é feita em SQL de propósito: a versão anterior carregava todas as
-    vendas do período na memória para somar em Python.
+    Os números saem de app.modules.indicadores: se a IA e o painel calculassem
+    cada um do seu jeito, a mesma pergunta teria duas respostas.
     """
-    linhas = db.execute(
-        select(
-            Venda.status,
-            func.count(Venda.id),
-            func.coalesce(func.sum(Venda.valor_sem_desconto), 0),
-            func.coalesce(func.sum(Venda.valor_liquido), 0),
-        )
-        .where(*periodo.filtros(Venda.data_venda))
-        .group_by(Venda.status)
-    ).all()
-
-    por_status = {
-        status: {"quantidade": qtd, "bruto": Decimal(str(bruto)), "liquido": Decimal(str(liquido))}
-        for status, qtd, bruto, liquido in linhas
-    }
-    vazio = {"quantidade": 0, "bruto": Decimal("0"), "liquido": Decimal("0")}
+    por_status = totais_vendas_por_status(db, periodo.inicio, periodo.fim)
+    vazio = TotaisVendas()
     concluidas = por_status.get("concluida", vazio)
 
     return {
-        "total_pedidos": sum(v["quantidade"] for v in por_status.values()),
-        "vendas_concluidas": concluidas["quantidade"],
-        "vendas_canceladas": por_status.get("cancelada", vazio)["quantidade"],
-        "orcamentos_em_negociacao": por_status.get("prospecto", vazio)["quantidade"],
-        "faturamento_bruto": float(concluidas["bruto"]),
-        "faturamento_liquido": float(concluidas["liquido"]),
-        "total_descontos_taxas": float(concluidas["bruto"] - concluidas["liquido"]),
-        "ticket_medio": float(concluidas["liquido"] / concluidas["quantidade"]) if concluidas["quantidade"] else 0.0,
+        "total_pedidos": sum(t.quantidade for t in por_status.values()),
+        "vendas_concluidas": concluidas.quantidade,
+        "vendas_canceladas": por_status.get("cancelada", vazio).quantidade,
+        "orcamentos_em_negociacao": por_status.get("prospecto", vazio).quantidade,
+        "faturamento_bruto": float(concluidas.bruto),
+        "faturamento_liquido": float(concluidas.liquido),
+        "total_descontos": float(concluidas.descontos),
+        "total_taxas_pagamento": float(concluidas.taxas),
+        "ticket_medio": float(concluidas.ticket_medio),
     }
 
 
