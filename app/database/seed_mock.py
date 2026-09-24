@@ -162,14 +162,18 @@ PRODUTOS_CATALOGO = [
 ]
 
 
-# ── Volume da base ────────────────────────────────────────────────────────────
-# Paginação, busca e filtros só mostram o que fazem com volume: a base nasce
-# com tamanho de operação real, não com meia dúzia de registros de vitrine.
+# ── Configuração Temporal Exclusiva para o Ano de 2026 ──────────────────────────
+# Todos os dados gerados (vendas, estoque, pagamentos, clientes) pertencem estritamente a 2026.
+ANO_BASE = 2026
+DATA_REFERENCIA = datetime(2026, 9, 23, 19, 0, 0)
+DATA_INICIO_ANO = datetime(2026, 1, 2, 8, 30, 0)
+DATA_FIM_ANO = datetime(2026, 12, 31, 23, 59, 59)
 
+# Volume da base: proporções realistas para PME de tecnologia com quase 9 meses de operação em 2026
 TOTAL_CLIENTES = 130
 TOTAL_PRODUTOS = 70
-TOTAL_VENDAS = 420
-MESES_DE_HISTORICO = 14
+TOTAL_VENDAS = 380  # Média de ~42 vendas/mês (1 a 2 pedidos/dia útil)
+MESES_DE_HISTORICO = 9  # Janeiro a Setembro de 2026
 
 _PRIMEIROS_NOMES = [
     "Ana", "Bruno", "Carla", "Daniel", "Eduarda", "Felipe", "Gabriela", "Henrique",
@@ -441,11 +445,19 @@ def run_seed() -> None:
             telefone="35999001100",
             is_funcionario=True,
             role_id=role_admin.id,
-            ativo=True
+            ativo=True,
+            data_cadastro=DATA_INICIO_ANO,
         )
         db.add(p_admin)
         db.flush()
-        db.add(Usuario(pessoa_id=p_admin.id, email="admin@demo.com", senha_hash=hash_password("admin123"), ativo=True))
+        db.add(Usuario(
+            pessoa_id=p_admin.id,
+            email="admin@demo.com",
+            senha_hash=hash_password("admin123"),
+            ativo=True,
+            ultimo_login=datetime(ANO_BASE, 9, 23, 17, 30, 0),
+            data_cadastro=DATA_INICIO_ANO,
+        ))
 
         # Financeiro (o papel existia sem ninguém para exercitá-lo)
         p_fin = Pessoa(
@@ -456,12 +468,19 @@ def run_seed() -> None:
             is_funcionario=True,
             role_id=role_financeiro.id,
             ativo=True,
+            data_cadastro=DATA_INICIO_ANO,
             **_endereco_aleatorio(),
         )
         db.add(p_fin)
         db.flush()
-        db.add(Usuario(pessoa_id=p_fin.id, email="financeiro@demo.com",
-                       senha_hash=hash_password("fin123"), ativo=True))
+        db.add(Usuario(
+            pessoa_id=p_fin.id,
+            email="financeiro@demo.com",
+            senha_hash=hash_password("fin123"),
+            ativo=True,
+            ultimo_login=datetime(ANO_BASE, 9, 23, 16, 45, 0),
+            data_cadastro=DATA_INICIO_ANO,
+        ))
 
         # 3 Vendedores
         vendedores_dados = [
@@ -478,11 +497,19 @@ def run_seed() -> None:
                 telefone=v_tel,
                 is_funcionario=True,
                 role_id=role_vendedor.id,
-                ativo=True
+                ativo=True,
+                data_cadastro=DATA_INICIO_ANO,
             )
             db.add(p_vend)
             db.flush()
-            db.add(Usuario(pessoa_id=p_vend.id, email=v_email, senha_hash=hash_password("vend123"), ativo=True))
+            db.add(Usuario(
+                pessoa_id=p_vend.id,
+                email=v_email,
+                senha_hash=hash_password("vend123"),
+                ativo=True,
+                ultimo_login=datetime(ANO_BASE, 9, 23, 18, 10, 0),
+                data_cadastro=DATA_INICIO_ANO,
+            ))
             vendedores.append(p_vend)
 
         # Fornecedores
@@ -495,6 +522,7 @@ def run_seed() -> None:
                 telefone=f_tel,
                 is_fornecedor=True,
                 ativo=True,
+                data_cadastro=DATA_INICIO_ANO,
                 **_endereco_aleatorio(),
             )
             db.add(forn)
@@ -507,6 +535,8 @@ def run_seed() -> None:
         for indice, (c_nome, c_doc, c_email, c_tel, c_cid, c_uf, _c_is_pf) in enumerate(carteira):
             endereco = _endereco_aleatorio()
             endereco["cidade"], endereco["uf"] = c_cid, c_uf
+            # Cadastro de clientes distribuído de forma realista ao longo de 2026
+            dt_cad_cli = _random_date(DATA_INICIO_ANO, DATA_REFERENCIA)
             cli = Pessoa(
                 nome=c_nome,
                 cpf_cnpj=c_doc,
@@ -515,6 +545,7 @@ def run_seed() -> None:
                 is_cliente=True,
                 # Um punhado de inativos: o filtro de situação precisa ter o que filtrar.
                 ativo=indice % 17 != 0,
+                data_cadastro=dt_cad_cli,
                 **endereco,
             )
             db.add(cli)
@@ -542,7 +573,8 @@ def run_seed() -> None:
                 estoque_minimo=Decimal(str(p_min)),
                 saldo_atual=Decimal(str(p_saldo)),
                 fornecedor_id=forn_principal.id,
-                ativo=True
+                ativo=True,
+                data_cadastro=DATA_INICIO_ANO,
             )
             db.add(prod)
             produtos_obj.append((prod, forn_idx))
@@ -576,9 +608,10 @@ def run_seed() -> None:
                 )
                 db.add(pf2)
 
-        # ── 4. Estoque inicial e histórico de movimentações ───────────────────
-        print("[6/9] Registrando entradas de estoque e reposições...")
-        inicio_periodo = datetime.now() - timedelta(days=30 * MESES_DE_HISTORICO)
+        # ── 4. Estoque inicial e histórico de movimentações em 2026 ───────────
+        print("[6/9] Registrando entradas de estoque e reposições de 2026...")
+        inicio_periodo = DATA_INICIO_ANO
+        hoje = DATA_REFERENCIA
 
         # Saldo corrente por produto: o estoque final tem que fechar com o
         # histórico de movimentações, senão o extrato do produto mente.
@@ -591,7 +624,7 @@ def run_seed() -> None:
                 tipo_movimentacao="entrada",
                 quantidade=entrada_inicial,
                 preco_unitario=prod.preco_custo,
-                motivo="Estoque inicial / aquisição de lote",
+                motivo="Estoque inicial 2026 / aquisição de lote",
                 data_movimentacao=inicio_periodo,
             ))
             saldo[prod.id] = entrada_inicial
@@ -603,10 +636,9 @@ def run_seed() -> None:
         }
         db.flush()
 
-        # ── 5. Vendas distribuídas no tempo ───────────────────────────────────
-        print(f"[7/9] Simulando {TOTAL_VENDAS} vendas nos últimos {MESES_DE_HISTORICO} meses...")
-        hoje = datetime.now()
-        # Em ordem cronológica: o estoque precisa fazer sentido ao longo do período.
+        # ── 5. Vendas distribuídas exclusivamente em 2026 ─────────────────────
+        print(f"[7/9] Simulando {TOTAL_VENDAS} vendas distribuídas de 02/01/2026 a 23/09/2026...")
+        # Em ordem cronológica: todas as vendas ocorrem estritamente em 2026
         datas_das_vendas = sorted(_random_date(inicio_periodo, hoje) for _ in range(TOTAL_VENDAS))
 
         numero_venda_seq = 1001
@@ -617,6 +649,7 @@ def run_seed() -> None:
             # Reposição no começo de cada mês do que ficou abaixo do mínimo.
             if mes_corrente != (v_data.year, v_data.month):
                 mes_corrente = (v_data.year, v_data.month)
+                data_reposicao = datetime(v_data.year, v_data.month, 1, 9, 0, 0)
                 for prod, _ in produtos_obj:
                     if prod.id in sem_reposicao:
                         continue
@@ -630,7 +663,7 @@ def run_seed() -> None:
                         quantidade=reposicao,
                         preco_unitario=prod.preco_custo,
                         motivo="Reposição de estoque",
-                        data_movimentacao=v_data,
+                        data_movimentacao=data_reposicao,
                     ))
                     saldo[prod.id] += reposicao
 
@@ -745,137 +778,172 @@ def run_seed() -> None:
             db.flush()
 
             if status_venda == "concluida":
-                # Usa a mesma função da API: parcelamento, vencimentos e
-                # descrições saem idênticos aos de uma venda feita na tela.
+                # Gera títulos financeiros idênticos às regras de tela
                 _gerar_titulos_financeiros_venda(db, venda, pagamentos_venda)
+
+                # Garante que nenhuma parcela ultrapasse o final de 2026
+                novos_titulos = db.query(FinanceiroTitulo).filter(FinanceiroTitulo.venda_id == venda.id).all()
+                for t in novos_titulos:
+                    if t.data_vencimento.year > ANO_BASE:
+                        t.data_vencimento = date(ANO_BASE, 12, random.randint(20, 30))
+                    if t.data_pagamento and t.data_pagamento.year > ANO_BASE:
+                        t.data_pagamento = date(ANO_BASE, 12, random.randint(20, 30))
 
             por_status[status_venda] += 1
             numero_venda_seq += 1
         db.flush()
 
-        # Ajustes de inventário (perda, avaria): acontecem de verdade e deixam
-        # alguns itens em ruptura — sem eles a tela de estoque fica sem alerta.
-        for prod, _ in random.sample(produtos_obj, k=max(1, len(produtos_obj) // 12)):
-            if saldo[prod.id] <= 0:
-                continue
+        # Ajustes de inventário (perda, avaria) em setembro de 2026:
+        # 1. Alguns itens em ruptura total (saldo = 0)
+        candidatos_ruptura = [p for p, _ in produtos_obj if saldo[p.id] > 0]
+        for prod in random.sample(candidatos_ruptura, k=min(4, len(candidatos_ruptura))):
             db.add(MovimentacaoEstoque(
                 produto_id=prod.id,
                 usuario_id=p_admin.id,
                 tipo_movimentacao="saida",
                 quantidade=saldo[prod.id],
                 preco_unitario=prod.preco_custo,
-                motivo="Ajuste de inventário / avaria",
-                data_movimentacao=hoje - timedelta(days=random.randint(1, 20)),
+                motivo="Ajuste de inventário / ruptura / avaria",
+                data_movimentacao=hoje - timedelta(days=random.randint(2, 18)),
             ))
             saldo[prod.id] = Decimal("0")
+
+        # 2. Alguns itens em estoque crítico (1 <= saldo <= estoque_minimo) para a tela e IA emitirem alertas
+        candidatos_criticos = [p for p, _ in produtos_obj if saldo[p.id] > p.estoque_minimo]
+        for prod in random.sample(candidatos_criticos, k=min(5, len(candidatos_criticos))):
+            saldo_alvo = Decimal(str(max(1, int(prod.estoque_minimo) - 1)))
+            qtd_saida = saldo[prod.id] - saldo_alvo
+            if qtd_saida > 0:
+                db.add(MovimentacaoEstoque(
+                    produto_id=prod.id,
+                    usuario_id=p_admin.id,
+                    tipo_movimentacao="saida",
+                    quantidade=qtd_saida,
+                    preco_unitario=prod.preco_custo,
+                    motivo="Consumo interno / garantia / reserva técnica",
+                    data_movimentacao=hoje - timedelta(days=random.randint(1, 8)),
+                ))
+                saldo[prod.id] = saldo_alvo
 
         # Estoque final = entradas - saídas, produto a produto.
         for prod, _ in produtos_obj:
             prod.saldo_atual = saldo[prod.id]
 
-        # Liquidação dos recebimentos: o que venceu normalmente já foi pago, e
-        # uma fatia fica em aberto de propósito — é a inadimplência que a tela
-        # precisa ter para mostrar algo em "vencidos".
+        # Liquidação dos recebimentos de 2026:
+        # Passado (antes de 23/09): 95% pagos normalmente, 5% pendentes (inadimplência recente)
+        # Futuro (23/09 em diante): pendentes (projeção saudável de fluxo de caixa)
         hoje_date = hoje.date()
         titulos_de_venda = db.query(FinanceiroTitulo).filter(FinanceiroTitulo.venda_id.is_not(None)).all()
         for titulo in titulos_de_venda:
             titulo.categoria_id = cat_rec_vendas.id
-            if titulo.status == "pago" or titulo.data_vencimento >= hoje_date:
-                continue
-            if random.random() < 0.9:
-                titulo.status = "pago"
-                atraso = timedelta(days=random.randint(0, 3))
-                titulo.data_pagamento = min(titulo.data_vencimento + atraso, hoje_date)
+            if titulo.data_vencimento < hoje_date:
+                if random.random() < 0.95:
+                    titulo.status = "pago"
+                    atraso = timedelta(days=random.randint(0, 3))
+                    titulo.data_pagamento = min(titulo.data_vencimento + atraso, hoje_date)
+                else:
+                    # Inadimplência recente realista em aberto
+                    titulo.status = "pendente"
+                    titulo.data_pagamento = None
+            else:
+                # Títulos a vencer nos próximos meses de 2026
+                titulo.status = "pendente"
+                titulo.data_pagamento = None
         db.flush()
         print(f"  [OK] {sum(por_status.values())} vendas "
               f"({por_status['concluida']} concluídas, {por_status['prospecto']} orçamentos, "
               f"{por_status['cancelada']} canceladas) e {len(titulos_de_venda)} títulos de recebimento.")
 
-        # ── 6. Contas a Pagar (Despesas Operacionais e Compras) ───────────────
-        print("[8/9] Gerando Despesas Fixas, Compras de Mercadorias e Contas a Pagar...")
+        # ── 6. Contas a Pagar em 2026 (Despesas Operacionais e Compras) ───────
+        print("[8/9] Gerando Despesas Fixas e Compras de Mercadorias estritamente em 2026...")
 
-        # Despesas fixas por todo o período do histórico, mais dois meses à frente.
-        for offset_mes in range(-MESES_DE_HISTORICO, 3):
-            mes_ref = hoje_date.month + offset_mes
-            ano_ref = hoje_date.year
-            while mes_ref <= 0:
-                mes_ref += 12
-                ano_ref -= 1
-            while mes_ref > 12:
-                mes_ref -= 12
-                ano_ref += 1
-
-            # 1. Aluguel da Loja & Galpão
-            dt_aluguel = date(ano_ref, mes_ref, 10)
+        # Despesas fixas mês a mês para todos os 12 meses de 2026
+        for mes_ref in range(1, 13):
+            # 1. Aluguel da Loja & Galpão (R$ 3.400,00) - todo dia 10
+            dt_aluguel = date(ANO_BASE, mes_ref, 10)
             status_aluguel = "pago" if dt_aluguel < hoje_date else "pendente"
             db.add(FinanceiroTitulo(
                 tipo="despesa",
-                descricao=f"Aluguel Comercial Imóvel Sede - Ref {mes_ref:02d}/{ano_ref}",
+                descricao=f"Aluguel Comercial Imóvel Sede - Ref {mes_ref:02d}/{ANO_BASE}",
                 categoria_id=cat_desp_fixas.id,
                 valor=Decimal("3400.00"),
                 data_vencimento=dt_aluguel,
                 data_pagamento=dt_aluguel if status_aluguel == "pago" else None,
                 status=status_aluguel,
                 forma_pagamento_id=fp_boleto.id,
-                data_criacao=datetime(ano_ref, mes_ref, 1)
+                data_criacao=datetime(ANO_BASE, mes_ref, 1, 8, 0, 0)
             ))
 
-            # 2. Energia Elétrica (CEMIG)
-            dt_energia = date(ano_ref, mes_ref, 18)
+            # 2. Energia Elétrica (CEMIG) - todo dia 18
+            dt_energia = date(ANO_BASE, mes_ref, 18)
             val_energia = Decimal(str(random.randint(780, 1150)))
-            status_energia = "pago" if dt_energia < hoje_date else "pendente"
+            if mes_ref == 9:
+                # Setembro/2026: conta de luz recente deixada em aberto para teste de alerta
+                status_energia = "pendente"
+                dt_pag_energia = None
+            else:
+                status_energia = "pago" if dt_energia < hoje_date else "pendente"
+                dt_pag_energia = dt_energia if status_energia == "pago" else None
+
             db.add(FinanceiroTitulo(
                 tipo="despesa",
-                descricao=f"Energia Elétrica CEMIG - Ref {mes_ref:02d}/{ano_ref}",
+                descricao=f"Energia Elétrica CEMIG - Ref {mes_ref:02d}/{ANO_BASE}",
                 categoria_id=cat_desp_fixas.id,
                 valor=val_energia,
                 data_vencimento=dt_energia,
-                data_pagamento=dt_energia if status_energia == "pago" else None,
+                data_pagamento=dt_pag_energia,
                 status=status_energia,
                 forma_pagamento_id=fp_pix.id,
-                data_criacao=datetime(ano_ref, mes_ref, 1)
+                data_criacao=datetime(ANO_BASE, mes_ref, 1, 8, 0, 0)
             ))
 
-            # 3. Internet Fibra Link Dedicado
-            dt_net = date(ano_ref, mes_ref, 15)
+            # 3. Internet Fibra Link Dedicado (R$ 380,00) - todo dia 15
+            dt_net = date(ANO_BASE, mes_ref, 15)
             status_net = "pago" if dt_net < hoje_date else "pendente"
             db.add(FinanceiroTitulo(
                 tipo="despesa",
-                descricao=f"Link de Internet Fibra Dedicada 500MB - Ref {mes_ref:02d}/{ano_ref}",
+                descricao=f"Link de Internet Fibra Dedicada 500MB - Ref {mes_ref:02d}/{ANO_BASE}",
                 categoria_id=cat_desp_fixas.id,
                 valor=Decimal("380.00"),
                 data_vencimento=dt_net,
                 data_pagamento=dt_net if status_net == "pago" else None,
                 status=status_net,
                 forma_pagamento_id=fp_pix.id,
-                data_criacao=datetime(ano_ref, mes_ref, 1)
+                data_criacao=datetime(ANO_BASE, mes_ref, 1, 8, 0, 0)
             ))
 
-            # 4. Folha de Pagamento da Equipe
-            dt_folha = date(ano_ref, mes_ref, 5)
+            # 4. Folha de Pagamento da Equipe (R$ 8.900,00) - todo dia 5
+            dt_folha = date(ANO_BASE, mes_ref, 5)
             status_folha = "pago" if dt_folha < hoje_date else "pendente"
             db.add(FinanceiroTitulo(
                 tipo="despesa",
-                descricao=f"Folha de Pagamento & Encargos - Ref {mes_ref:02d}/{ano_ref}",
+                descricao=f"Folha de Pagamento & Encargos - Ref {mes_ref:02d}/{ANO_BASE}",
                 categoria_id=cat_desp_folha.id,
                 valor=Decimal("8900.00"),
                 data_vencimento=dt_folha,
                 data_pagamento=dt_folha if status_folha == "pago" else None,
                 status=status_folha,
                 forma_pagamento_id=fp_pix.id,
-                data_criacao=datetime(ano_ref, mes_ref, 1)
+                data_criacao=datetime(ANO_BASE, mes_ref, 1, 8, 0, 0)
             ))
 
-        # Compras com Fornecedores (Grandes pedidos de reposição)
+        # Compras com Fornecedores (Grandes lotes distribuídos exclusivamente em 2026)
         pedidos_compras = [
-            ("Lote de Monitores & Notebooks", fornecedores[0][0], Decimal("18500.00"), hoje_date - timedelta(days=40), "pago"),
-            ("Reposição Cabos Furukawa & Patch Panels", fornecedores[1][0], Decimal("4200.00"), hoje_date - timedelta(days=20), "pago"),
-            ("Lote Fontes Corsair & Gabinetes", fornecedores[2][0], Decimal("8900.00"), hoje_date - timedelta(days=5), "pendente"),  # Despesa vencida proposital
-            ("Lote Placas de Vídeo RTX 4060", fornecedores[5][0], Decimal("15400.00"), hoje_date + timedelta(days=12), "pendente"),
-            ("Lote Memórias Kingston & SSDs", fornecedores[6][0], Decimal("9600.00"), hoje_date + timedelta(days=25), "pendente"),
+            ("Lote Inicial Monitores Dell & Notebooks Vostro", fornecedores[0][0], Decimal("22500.00"), date(2026, 2, 12), "pago"),
+            ("Reposição Cabos Furukawa & Conectividade Cat6", fornecedores[1][0], Decimal("4600.00"), date(2026, 4, 18), "pago"),
+            ("Lote Gabinetes NZXT, Fontes Corsair & Water Coolers", fornecedores[2][0], Decimal("11200.00"), date(2026, 6, 20), "pago"),
+            ("Reposição Periféricos Logitech & Headsets HyperX", fornecedores[3][0], Decimal("8900.00"), date(2026, 7, 28), "pago"),
+            ("Lote Roteadores Mesh Wi-Fi 6 & Switches TP-Link", fornecedores[4][0], Decimal("6400.00"), date(2026, 8, 25), "pago"),
+            ("Lote Emergencial Fontes & Componentes MicroPower", fornecedores[2][0], Decimal("5800.00"), date(2026, 9, 18), "pendente"),
+            ("Lote Placas de Vídeo RTX 4060 & GPUs GamerPro", fornecedores[5][0], Decimal("15400.00"), date(2026, 10, 15), "pendente"),
+            ("Lote Memórias Kingston Fury & SSDs NVMe Silicon Minas", fornecedores[6][0], Decimal("9600.00"), date(2026, 11, 10), "pendente"),
+            ("Renovação Cadeiras Ergonômicas ErgoChair Pro", fornecedores[7][0], Decimal("7200.00"), date(2026, 12, 5), "pendente"),
         ]
 
         for desc_compra, forn_obj, val_compra, dt_venc_compra, st_compra in pedidos_compras:
+            dt_criacao = datetime.combine(dt_venc_compra - timedelta(days=15), datetime.min.time())
+            if dt_criacao.year < ANO_BASE:
+                dt_criacao = datetime(ANO_BASE, 1, 5, 9, 0, 0)
             db.add(FinanceiroTitulo(
                 tipo="despesa",
                 descricao=f"Compra NF - {desc_compra}",
@@ -886,26 +954,52 @@ def run_seed() -> None:
                 status=st_compra,
                 forma_pagamento_id=fp_boleto.id,
                 pessoa_id=forn_obj.id,
-                observacoes="Faturamento a prazo negociado com distribuidora",
-                data_criacao=datetime.combine(dt_venc_compra - timedelta(days=15), datetime.min.time())
+                observacoes="Faturamento a prazo negociado com distribuidora homologada",
+                data_criacao=dt_criacao
             ))
 
-        # ── 7. Commit Final ───────────────────────────────────────────────────
-        print("[9/9] Persistindo todos os dados com commit seguro...")
+        # ── 7. Commit Final e Validação de Calendário 2026 ────────────────────
+        print("[9/9] Persistindo todos os dados e auditando integridade de 2026...")
         db.commit()
         print("  [OK] Dados persistidos com sucesso!")
+
+        # Validação estrita: confere que absolutamente nenhuma data saiu de 2026
+        from sqlalchemy import extract
+        titulos_fora_2026 = db.query(FinanceiroTitulo).filter(
+            (extract("year", FinanceiroTitulo.data_vencimento) != 2026) |
+            (FinanceiroTitulo.data_pagamento.is_not(None) & (extract("year", FinanceiroTitulo.data_pagamento) != 2026))
+        ).count()
+        vendas_fora_2026 = db.query(Venda).filter(extract("year", Venda.data_venda) != 2026).count()
+        movs_fora_2026 = db.query(MovimentacaoEstoque).filter(extract("year", MovimentacaoEstoque.data_movimentacao) != 2026).count()
+
+        if titulos_fora_2026 > 0 or vendas_fora_2026 > 0 or movs_fora_2026 > 0:
+            raise ValueError(f"Inconsistência de calendário: títulos={titulos_fora_2026}, vendas={vendas_fora_2026}, movs={movs_fora_2026} fora de 2026!")
+
+        from sqlalchemy import func
+        total_faturado = db.query(func.sum(Venda.valor_com_desconto)).filter(Venda.status == "concluida").scalar() or Decimal("0")
+        total_recebido = db.query(func.sum(FinanceiroTitulo.valor)).filter(FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pago").scalar() or Decimal("0")
+        total_a_receber = db.query(func.sum(FinanceiroTitulo.valor)).filter(FinanceiroTitulo.tipo == "receita", FinanceiroTitulo.status == "pendente").scalar() or Decimal("0")
+        total_despesas_pagas = db.query(func.sum(FinanceiroTitulo.valor)).filter(FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status == "pago").scalar() or Decimal("0")
+        total_despesas_pendentes = db.query(func.sum(FinanceiroTitulo.valor)).filter(FinanceiroTitulo.tipo == "despesa", FinanceiroTitulo.status == "pendente").scalar() or Decimal("0")
 
         resumo = {
             "pessoas": db.query(Pessoa).count(),
             "produtos": db.query(Produto).count(),
-            "produtos_criticos": db.query(Produto).filter(Produto.saldo_atual <= Produto.estoque_minimo).count(),
+            "produtos_criticos": db.query(Produto).filter(Produto.saldo_atual <= Produto.estoque_minimo, Produto.saldo_atual > 0).count(),
+            "produtos_ruptura": db.query(Produto).filter(Produto.saldo_atual == 0).count(),
             "vendas": db.query(Venda).count(),
+            "vendas_concluidas": por_status["concluida"],
             "titulos": db.query(FinanceiroTitulo).count(),
             "vencidos": db.query(FinanceiroTitulo).filter(
                 FinanceiroTitulo.status == "pendente",
-                FinanceiroTitulo.data_vencimento < date.today(),
+                FinanceiroTitulo.data_vencimento < hoje_date,
             ).count(),
             "movimentacoes": db.query(MovimentacaoEstoque).count(),
+            "faturado": total_faturado,
+            "recebido": total_recebido,
+            "a_receber": total_a_receber,
+            "despesas_pagas": total_despesas_pagas,
+            "despesas_pendentes": total_despesas_pendentes,
         }
 
     except Exception as exc:
@@ -919,17 +1013,36 @@ def run_seed() -> None:
 
     print("")
     print("==================================================================")
-    print("           SEED MOCK EXECUTADO COM 100% DE SUCESSO!               ")
+    print("       SEED MODELO 2026 EXECUTADO COM 100% DE SUCESSO!            ")
     print("==================================================================")
     print("")
-    print("  Empresa:   INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA")
-    print(f"  Pessoas:  {resumo['pessoas']} cadastros (clientes, fornecedores e equipe)")
-    print(f"  Catálogo: {resumo['produtos']} produtos — {resumo['produtos_criticos']} no mínimo ou abaixo")
-    print(f"  Vendas:   {resumo['vendas']} pedidos em {MESES_DE_HISTORICO} meses")
-    print(f"  Finanças: {resumo['titulos']} títulos — {resumo['vencidos']} vencidos em aberto")
-    print(f"  Estoque:  {resumo['movimentacoes']} movimentações registradas")
+    print("  Empresa:     INTELLIDATA INFORMÁTICA & AUTOMAÇÃO LTDA")
+    print(f"  Período:     02/01/2026 a 23/09/2026 (Projeções até 31/12/2026)")
+    print(f"  Auditoria:   100% dos dados gerados pertencem estritamente a 2026")
     print("")
-    print("Credenciais de Acesso:")
+    print("  ── Comercial & Vendas ──────────────────────────────────────────")
+    print(f"  Total Vendas:       {resumo['vendas']} pedidos ({resumo['vendas_concluidas']} concluídas)")
+    print(f"  Faturamento Bruto:  R$ {resumo['faturado']:,.2f}")
+    if resumo['vendas_concluidas'] > 0:
+        ticket_medio = resumo['faturado'] / Decimal(str(resumo['vendas_concluidas']))
+        print(f"  Ticket Médio:       R$ {ticket_medio:,.2f}")
+    print("")
+    print("  ── Finanças & Fluxo de Caixa ───────────────────────────────────")
+    print(f"  Recebimentos Pagos:     R$ {resumo['recebido']:,.2f}")
+    print(f"  Recebíveis Futuros:     R$ {resumo['a_receber']:,.2f} (a vencer em 2026)")
+    print(f"  Títulos Vencidos:       {resumo['vencidos']} pendentes de cobrança recente")
+    print(f"  Despesas Fixas/Compras: R$ {resumo['despesas_pagas']:,.2f} pagas | R$ {resumo['despesas_pendentes']:,.2f} a pagar")
+    print("")
+    print("  ── Estoque & Catálogo ──────────────────────────────────────────")
+    print(f"  Produtos Cadastrados:   {resumo['produtos']} itens")
+    print(f"  Estoque Crítico:        {resumo['produtos_criticos']} itens no mínimo ou abaixo")
+    print(f"  Ruptura Total:          {resumo['produtos_ruptura']} itens com saldo zero")
+    print(f"  Movimentações:          {resumo['movimentacoes']} registros de kardex")
+    print("")
+    print("  ── Pessoas & Equipe ────────────────────────────────────────────")
+    print(f"  Pessoas Cadastradas:    {resumo['pessoas']} (clientes, fornecedores, time)")
+    print("")
+    print("Credenciais de Demonstração:")
     print("  Empresa (Tenant): demo")
     print("  Administrador:    admin@demo.com      / admin123")
     print("  Financeiro:       financeiro@demo.com / fin123")
