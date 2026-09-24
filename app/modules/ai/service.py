@@ -51,7 +51,7 @@ def chat_com_assistente(
     historico: list[dict] | None = None,
     provedor: str | None = None,
     modelo: str | None = None,
-    max_steps: int = 5,
+    max_steps: int = 8,
 ) -> tuple[str, str, str]:
     """
     Executa o loop ReAct do Agente:
@@ -184,7 +184,7 @@ def processar_chat_stream(
     historico_manual: list[dict] | None = None,
     provedor: str | None = None,
     modelo: str | None = None,
-    max_steps: int = 5,
+    max_steps: int = 8,
 ) -> Iterator[str]:
     """
     Gera streaming em tempo real via Server-Sent Events (SSE).
@@ -234,11 +234,13 @@ def processar_chat_stream(
 
     try:
         # 3. Resolução de Tools
+        resposta_pre_gerada: str | None = None
         for _ in range(max_steps):
             turn_result = llm.generate_turn(messages=messages, tools=tools)
 
             if not turn_result.has_tool_calls:
-                # Não há chamadas de ferramentas pendentes — agora podemos transmitir em streaming ou emitir o texto
+                # O modelo já concluiu o raciocínio e gerou a resposta textual final
+                resposta_pre_gerada = turn_result.content
                 break
 
             assistant_msg = {
@@ -274,17 +276,31 @@ def processar_chat_stream(
 
         # 4. Transmite a resposta final em streaming
         chunks_acumulados = []
-        for chunk in llm.stream(messages):
-            chunks_acumulados.append(chunk)
+        if resposta_pre_gerada:
+            chunks_acumulados.append(resposta_pre_gerada)
             chunk_event = {
                 "type": "chunk",
-                "delta": chunk,
+                "delta": resposta_pre_gerada,
             }
             yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+        else:
+            for chunk in llm.stream(messages):
+                chunks_acumulados.append(chunk)
+                chunk_event = {
+                    "type": "chunk",
+                    "delta": chunk,
+                }
+                yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
 
         resposta_completa = "".join(chunks_acumulados).strip()
-        if not resposta_completa:
-            resposta_completa = "Não foi possível gerar uma resposta textual."
+        if not resposta_completa or resposta_completa.startswith("[Não foi possível"):
+            # Fallback seguro caso o stream tenha retornado vazio ou mensagem de erro
+            fallback_text = llm.generate(messages)
+            if fallback_text:
+                resposta_completa = fallback_text
+                yield f"data: {json.dumps({'type': 'chunk', 'delta': fallback_text}, ensure_ascii=False)}\n\n"
+            else:
+                resposta_completa = "Não foi possível gerar uma resposta textual."
 
         # 5. Persiste a mensagem completa no banco
         msg_assistant = conversations_service.save_message(

@@ -85,3 +85,14 @@ Cada venda recebe um número sequencial (ex.: #15), usado nas buscas e nos motiv
 * **Vencido:** um lançamento pendente cuja data de vencimento já passou. O status continua *pendente*; "vencido" é uma situação calculada, exibida no filtro **Vencidos** da tela de Financeiro.
 * **Saldo realizado** = receitas pagas − despesas pagas.
 * **Saldo projetado** = (receitas pagas + receitas pendentes) − (despesas pagas + despesas pendentes).
+
+---
+
+## 5. Lucro Bruto e Lucro Líquido
+* **Lucro Bruto (Operação de Vendas):** Faturamento líquido das vendas − Custo das Mercadorias Vendidas (CMV).
+  * Margem Bruta = (Lucro Bruto ÷ Faturamento) × 100.
+  * Obtido pela ferramenta `analisar_lucratividade`.
+* **Lucro Líquido (Resultado Geral da Empresa):** Lucro Bruto das vendas − Despesas Pagas no período (aluguel, salários, contas operacionais/financeiras quitadas).
+  * Margem Líquida = (Lucro Líquido ÷ Faturamento) × 100.
+  * Para calcular o Lucro Líquido, cruze o Lucro Bruto de `analisar_lucratividade` com as `despesas_pagas` de `obter_kpis_financeiros`.
+  * Se as despesas pagas superarem o lucro bruto, o lucro líquido fica negativo (prejuízo contábil no período).

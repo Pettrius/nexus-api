@@ -208,6 +208,7 @@ class GeminiProvider(BaseLLMProvider):
                 "parts": [{"text": system_instruction}]
             }
 
+        yielded_any = False
         for model in models_to_try:
             url = f"{API_BASE}/{model}:streamGenerateContent?alt=sse"
             try:
@@ -215,27 +216,36 @@ class GeminiProvider(BaseLLMProvider):
                     httpx.Client(timeout=90.0) as client,
                     client.stream("POST", url, json=payload, headers=self._headers) as response,
                 ):
-                        if response.status_code == 200:
-                            for line in response.iter_lines():
-                                line = line.strip()
-                                if not line or not line.startswith("data:"):
-                                    continue
-                                json_str = line[5:].strip()
-                                if not json_str:
-                                    continue
-                                try:
-                                    chunk_data = json.loads(json_str)
-                                    candidates = chunk_data.get("candidates", [])
-                                    if candidates:
-                                        parts = candidates[0].get("content", {}).get("parts", [])
-                                        for part in parts:
-                                            text = part.get("text", "")
-                                            if text:
-                                                yield text
-                                except json.JSONDecodeError:
-                                    continue  # chunk partido no meio: o próximo vem inteiro
+                    if response.status_code == 200:
+                        for line in response.iter_lines():
+                            line = line.strip()
+                            if not line or not line.startswith("data:"):
+                                continue
+                            json_str = line[5:].strip()
+                            if not json_str:
+                                continue
+                            try:
+                                chunk_data = json.loads(json_str)
+                                candidates = chunk_data.get("candidates", [])
+                                if candidates:
+                                    parts = candidates[0].get("content", {}).get("parts", [])
+                                    for part in parts:
+                                        text = part.get("text", "")
+                                        if text:
+                                            yielded_any = True
+                                            yield text
+                            except json.JSONDecodeError:
+                                continue  # chunk partido no meio: o próximo vem inteiro
+                        if yielded_any:
                             return  # Sucesso no streaming
             except Exception as exc:
                 logger.warning(f"Erro em streaming com {model}: {exc}. Tentando próximo modelo...")
+
+        # Se o streaming não gerou texto (ex: modelo gerou functionCall no stream ou alt=sse falhou),
+        # tenta obter a resposta via generate_turn sem tools como fallback garantido:
+        fallback_text = self.generate(messages)
+        if fallback_text:
+            yield fallback_text
+            return
 
         yield "\n[Não foi possível completar o streaming no Google Gemini.]"
