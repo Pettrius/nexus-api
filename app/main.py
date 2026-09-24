@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +16,8 @@ from app.modules.indicadores.router import router as indicadores_router
 from app.modules.pessoas.router import router as pessoas_router
 from app.modules.produtos.router import router as produtos_router
 from app.modules.vendas.router import router as vendas_router
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="API de Gestão Comercial")
 
@@ -52,10 +56,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.exception_handler(IntegrityError)
 async def db_integrity_exception_handler(request: Request, exc: IntegrityError):
+    # Rede de segurança: as exclusões conhecidas conferem os vínculos antes e
+    # explicam o motivo (app.core.vinculos). Chegar aqui é caso não previsto —
+    # o motivo técnico vai para o log, e o usuário recebe uma frase que entende.
+    logger.warning("Integridade violada em %s %s: %s", request.method, request.url.path, exc.orig)
     return JSONResponse(
-        status_code=status.HTTP_400_BAD_REQUEST,
+        status_code=status.HTTP_409_CONFLICT,
         content={
-            "detail": "Violação de integridade no banco de dados. Verifique se chaves únicas ou relacionamentos enviados existem.",
+            "detail": (
+                "Não foi possível concluir: este registro está ligado a outros dados do sistema "
+                "(ou repete um valor que precisa ser único)."
+            ),
         },
     )
 

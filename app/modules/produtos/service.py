@@ -1,7 +1,8 @@
 from fastapi import HTTPException, status
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.vinculos import impedir_exclusao_se_vinculado
 from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
 from app.modules.produtos.schemas import (
     MovimentacaoCreate,
@@ -9,6 +10,7 @@ from app.modules.produtos.schemas import (
     ProdutoFornecedorCreate,
     ProdutoUpdate,
 )
+from app.modules.vendas.models import ItemVenda
 
 # ── Produto ──────────────────────────────────────────────────────────────────
 
@@ -76,6 +78,23 @@ def update_produto(db: Session, produto: Produto, data: ProdutoUpdate) -> Produt
 
 
 def delete_produto(db: Session, produto: Produto) -> None:
+    """Produto que já foi vendido não sai: a venda precisa continuar dizendo o que vendeu.
+
+    Sem vendas, o histórico de estoque e as cotações de fornecedor pertencem só
+    a este produto e saem junto com ele — era isso que o banco recusava antes,
+    com uma mensagem de integridade que não dizia o motivo.
+    """
+    vendas = db.scalar(
+        select(func.count(func.distinct(ItemVenda.venda_id))).where(ItemVenda.produto_id == produto.id)
+    ) or 0
+    impedir_exclusao_se_vinculado(
+        produto.nome,
+        [(vendas, "venda", "vendas")],
+        "As vendas precisam continuar mostrando o que foi vendido.",
+    )
+
+    db.execute(delete(MovimentacaoEstoque).where(MovimentacaoEstoque.produto_id == produto.id))
+    db.execute(delete(ProdutoFornecedor).where(ProdutoFornecedor.produto_id == produto.id))
     db.delete(produto)
     db.commit()
 

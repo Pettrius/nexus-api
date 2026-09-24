@@ -6,6 +6,8 @@ from app.core import authz
 from app.core.permissions import permissao_valida
 from app.core.security import hash_password
 from app.core.validators import limpar_numeros
+from app.core.vinculos import impedir_exclusao_se_vinculado
+from app.modules.financeiros.models import FinanceiroTitulo
 from app.modules.pessoas.models import Pessoa, Role, RolePermissao, Usuario
 from app.modules.pessoas.schemas import (
     PessoaCreate,
@@ -16,6 +18,8 @@ from app.modules.pessoas.schemas import (
     UsuarioCreate,
     UsuarioUpdate,
 )
+from app.modules.produtos.models import MovimentacaoEstoque, Produto, ProdutoFornecedor
+from app.modules.vendas.models import Venda
 
 # ── Role ─────────────────────────────────────────────────────────────────────
 
@@ -260,8 +264,39 @@ def update_pessoa(db: Session, pessoa: Pessoa, data: PessoaUpdate) -> Pessoa:
     return pessoa
 
 
+def _vinculos_da_pessoa(db: Session, pessoa_id: int) -> list[tuple[int, str, str]]:
+    """Onde o histórico aponta para esta pessoa."""
+    def contar(consulta) -> int:
+        return db.scalar(consulta) or 0
+
+    produtos_fornecidos = contar(
+        select(func.count(func.distinct(Produto.id))).where(
+            or_(
+                Produto.fornecedor_id == pessoa_id,
+                Produto.id.in_(select(ProdutoFornecedor.produto_id).where(ProdutoFornecedor.fornecedor_id == pessoa_id)),
+            )
+        )
+    )
+    return [
+        (contar(select(func.count(Venda.id)).where(Venda.cliente_id == pessoa_id)),
+         "venda como cliente", "vendas como cliente"),
+        (contar(select(func.count(Venda.id)).where(Venda.vendedor_id == pessoa_id)),
+         "venda como vendedor", "vendas como vendedor"),
+        (contar(select(func.count(FinanceiroTitulo.id)).where(FinanceiroTitulo.pessoa_id == pessoa_id)),
+         "título financeiro", "títulos financeiros"),
+        (produtos_fornecidos, "produto como fornecedor", "produtos como fornecedor"),
+        (contar(select(func.count(MovimentacaoEstoque.id)).where(MovimentacaoEstoque.usuario_id == pessoa_id)),
+         "movimentação de estoque", "movimentações de estoque"),
+    ]
+
+
 def delete_pessoa(db: Session, pessoa: Pessoa) -> None:
     _garantir_nao_e_ultimo_admin(db, pessoa, "excluir esta pessoa")
+    impedir_exclusao_se_vinculado(
+        pessoa.nome,
+        _vinculos_da_pessoa(db, pessoa.id),
+        "O histórico precisa continuar apontando para este cadastro.",
+    )
     usuario_vinculado = db.scalar(select(Usuario).where(Usuario.pessoa_id == pessoa.id))
     if usuario_vinculado:
         db.delete(usuario_vinculado)
