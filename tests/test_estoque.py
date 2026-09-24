@@ -9,12 +9,24 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.modules.financeiros.models import FormaPagamento
 from app.modules.produtos import service as produtos_service
 from app.modules.produtos.models import Produto
 from app.modules.produtos.schemas import MovimentacaoCreate
 from app.modules.vendas import service as vendas_service
 from app.modules.vendas.models import Venda
 from app.modules.vendas.schemas import VendaCreate, VendaUpdate
+
+
+@pytest.fixture(autouse=True)
+def dinheiro(db):
+    """Venda concluída precisa estar paga por inteiro: todo teste tem uma forma à vista."""
+    db.add(FormaPagamento(id=1, nome="Dinheiro", taxa_percentual=0, taxa_fixa=0, dias_recebimento=0))
+    db.commit()
+
+
+def _pago(total) -> list[dict]:
+    return [{"forma_pagamento_id": 1, "valor": Decimal(total)}]
 
 
 @pytest.fixture
@@ -32,7 +44,7 @@ def _venda(quantidade, status="concluida", produto_id=1):
     return VendaCreate(
         itens=[{"produto_id": produto_id, "quantidade": Decimal(quantidade),
                 "preco_unitario": Decimal("10")}],
-        pagamentos=[], status=status,
+        pagamentos=_pago(Decimal(quantidade) * 10), status=status,
     )
 
 
@@ -74,7 +86,7 @@ def test_soma_quantidades_do_mesmo_produto_em_itens_separados(db, produto):
             {"produto_id": 1, "quantidade": Decimal("6"), "preco_unitario": Decimal("10")},
             {"produto_id": 1, "quantidade": Decimal("6"), "preco_unitario": Decimal("10")},
         ],
-        pagamentos=[], status="concluida",
+        pagamentos=_pago(120), status="concluida",
     )
     with pytest.raises(HTTPException) as exc:
         vendas_service.create_venda(db, venda)
@@ -92,7 +104,7 @@ def test_erro_lista_todos_os_produtos_em_falta(db, produto):
             {"produto_id": 1, "quantidade": Decimal("50"), "preco_unitario": Decimal("10")},
             {"produto_id": 2, "quantidade": Decimal("50"), "preco_unitario": Decimal("20")},
         ],
-        pagamentos=[], status="concluida",
+        pagamentos=_pago(1500), status="concluida",
     )
     with pytest.raises(HTTPException) as exc:
         vendas_service.create_venda(db, venda)

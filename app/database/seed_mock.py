@@ -12,6 +12,7 @@ Uso:
     python -m app.database.seed_mock
 """
 
+import contextlib
 import random
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -33,7 +34,7 @@ from app.modules.vendas.models import ItemVenda, Venda, VendaPagamento
 
 # Reaproveita as regras da API (parcelamento e desconto) para a base nascer
 # com dados idênticos aos que o sistema geraria na tela.
-from app.modules.vendas.service import _calcular_desconto, _gerar_titulos_financeiros_venda
+from app.modules.vendas.service import _calcular_desconto, _centavos, _gerar_titulos_financeiros_venda
 
 # ── Helpers de Conexão e Banco ────────────────────────────────────────────────
 
@@ -705,7 +706,7 @@ def run_seed() -> None:
                     desconto_reais = min(Decimal(str(random.choice([10, 25, 50, 100]))), teto)
 
             desconto, percentual_efetivo = _calcular_desconto(subtotal, desconto_tipo, percentual, desconto_reais)
-            total = (subtotal - desconto).quantize(Decimal("0.01"))
+            total = _centavos(subtotal - desconto)
 
             # Uma forma de pagamento, às vezes duas (venda dividida no caixa).
             formas_da_venda = [random.choice(formas_pagto_list)]
@@ -718,7 +719,7 @@ def run_seed() -> None:
             pagamentos_buffer = []
             taxa_total = Decimal("0.00")
             for forma, valor_pago in zip(formas_da_venda, valores, strict=True):
-                taxa = ((valor_pago * forma.taxa_percentual / Decimal("100")) + forma.taxa_fixa).quantize(Decimal("0.01"))
+                taxa = _centavos(valor_pago * forma.taxa_percentual / Decimal("100") + forma.taxa_fixa)
                 taxa_total += taxa
                 pagamentos_buffer.append((forma, valor_pago, taxa))
 
@@ -1056,8 +1057,7 @@ def run_seed() -> None:
 if __name__ == "__main__":
     import sys
     if sys.platform == "win32":
-        try:
+        # Console do Windows em cp1252: sem isto os acentos do relatório final quebram.
+        with contextlib.suppress(Exception):
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
     run_seed()

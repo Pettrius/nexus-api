@@ -1,5 +1,5 @@
 from datetime import date, datetime, time, timedelta
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import Select, func, or_, select
@@ -211,6 +211,23 @@ def _estornar_estoque_venda(db: Session, venda: Venda, usuario_id: int | None = 
 
 
 CENTAVO = Decimal("0.01")
+MILESIMO = Decimal("0.001")
+
+
+def _centavos(valor: Decimal) -> Decimal:
+    """Arredondamento comercial: meio centavo sobe (4,525 vira 4,53).
+
+    É a regra de todo valor da venda — item, desconto e taxa — e a mesma que a
+    tela usa. Antes o desconto seguia o arredondamento padrão do Python (meio
+    centavo vai para o par: 4,525 virava 4,52) enquanto a tela mostrava 4,53, e
+    item e taxa nem eram arredondados.
+    """
+    return valor.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def _reais(valor: Decimal) -> str:
+    """R$ 4.200,00 — para as mensagens de erro."""
+    return "R$ " + f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def _calcular_desconto(
@@ -229,7 +246,7 @@ def _calcular_desconto(
         return Decimal("0"), Decimal("0")
 
     if tipo == "valor":
-        desconto = (valor or Decimal("0")).quantize(CENTAVO)
+        desconto = _centavos(valor or Decimal("0"))
         if desconto > subtotal:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -239,9 +256,9 @@ def _calcular_desconto(
                 ),
             )
     else:
-        desconto = (subtotal * (percentual or Decimal("0")) / 100).quantize(CENTAVO)
+        desconto = _centavos(subtotal * _centavos(percentual or Decimal("0")) / 100)
 
-    percentual_efetivo = (desconto / subtotal * 100).quantize(CENTAVO)
+    percentual_efetivo = _centavos(desconto / subtotal * 100)
     return desconto, percentual_efetivo
 
 
@@ -312,12 +329,16 @@ def _montar_itens(itens_informados) -> tuple[list[ItemVenda], Decimal]:
     """Converte os itens recebidos em linhas de venda e devolve o subtotal."""
     linhas, subtotal_geral = [], Decimal("0")
     for item in itens_informados:
-        subtotal = item.quantidade * item.preco_unitario
+        # Mesma precisão das colunas: sem isto o subtotal usava 3,335 e o banco
+        # gravava o preço como 3,34.
+        quantidade = item.quantidade.quantize(MILESIMO, rounding=ROUND_HALF_UP)
+        preco = _centavos(item.preco_unitario)
+        subtotal = _centavos(quantidade * preco)
         subtotal_geral += subtotal
         linhas.append(ItemVenda(
             produto_id=item.produto_id,
-            quantidade=item.quantidade,
-            preco_unitario=item.preco_unitario,
+            quantidade=quantidade,
+            preco_unitario=preco,
             subtotal=subtotal,
         ))
     return linhas, subtotal_geral
@@ -347,13 +368,15 @@ def _montar_pagamentos(db: Session, pagamentos_informados) -> tuple[list[VendaPa
     linhas, taxa_total = [], Decimal("0")
     for pag in pagamentos_informados:
         forma = formas.get(pag.forma_pagamento_id)
-        taxa = ((pag.valor * forma.taxa_percentual / 100) + forma.taxa_fixa) if forma else Decimal("0")
+        valor = _centavos(pag.valor)
+        # Arredondada por pagamento: a taxa total da venda é a soma das gravadas.
+        taxa = _centavos(valor * forma.taxa_percentual / 100 + forma.taxa_fixa) if forma else Decimal("0")
         taxa_total += taxa
         linhas.append(VendaPagamento(
             forma_pagamento_id=pag.forma_pagamento_id,
-            valor=pag.valor,
+            valor=valor,
             valor_taxa=taxa,
-            valor_liquido=pag.valor - taxa,
+            valor_liquido=valor - taxa,
         ))
     return linhas, taxa_total
 
@@ -376,8 +399,33 @@ def _recalcular_totais(venda: Venda) -> None:
     venda.valor_liquido = venda.valor_com_desconto - (venda.valor_taxa_pagamento or Decimal("0"))
 
 
+def _validar_pagamentos_cobrem_o_total(venda: Venda, pagamentos) -> None:
+    """Venda concluída tem de estar paga por inteiro, nem a mais nem a menos.
+
+    Os títulos a receber saem dos pagamentos: uma venda de R$ 4.200 concluída
+    com R$ 10 lançados era aceita, baixava o estoque, entrava inteira no
+    faturamento e deixava só R$ 10 a receber. A única trava era a da tela.
+    Troco não é pagamento: lança-se o que o cliente deve, não o que ele entregou.
+    """
+    pago = sum((p.valor for p in pagamentos), Decimal("0"))
+    total = venda.valor_com_desconto
+    if pago == total:
+        return
+
+    diferenca = total - pago
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            f"Os pagamentos somam {_reais(pago)}, mas o total da venda é {_reais(total)} "
+            f"({'faltam' if diferenca > 0 else 'sobram'} {_reais(abs(diferenca))}). "
+            "Para concluir, a soma dos pagamentos precisa ser igual ao total."
+        ),
+    )
+
+
 def _concluir_venda(db: Session, venda: Venda, itens, pagamentos, usuario_id: int | None) -> None:
     """Efeitos de concluir uma venda: baixa o estoque e gera o financeiro."""
+    _validar_pagamentos_cobrem_o_total(venda, pagamentos)
     _baixar_estoque_venda(db, venda, itens, usuario_id)
     _gerar_titulos_financeiros_venda(db, venda, pagamentos)
 
@@ -415,8 +463,28 @@ def create_venda(db: Session, data: VendaCreate, usuario_id: int | None = None) 
     return venda
 
 
+# O que já virou baixa de estoque e títulos a receber numa venda concluída.
+CAMPOS_TRAVADOS_NA_VENDA_CONCLUIDA = (
+    "itens", "pagamentos", "desconto_tipo", "desconto_valor", "percentual_desconto", "cliente_id",
+)
+
+
 def update_venda(db: Session, venda: Venda, data: VendaUpdate, usuario_id: int | None = None) -> Venda:
     old_status = venda.status
+
+    if old_status == "concluida":
+        # Trocar itens ou pagamentos aqui não refazia estoque nem títulos: a
+        # tela nunca permitiu, mas a API aceitava e o financeiro ficava errado.
+        travados = [c for c in CAMPOS_TRAVADOS_NA_VENDA_CONCLUIDA if getattr(data, c) is not None]
+        if travados:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Venda concluída não pode ter itens, pagamentos, desconto ou cliente alterados: "
+                    "o estoque e o financeiro já foram gerados a partir deles. "
+                    "Cancele a venda e registre uma nova."
+                ),
+            )
 
     for campo in ("cliente_id", "vendedor_id", "desconto_tipo", "desconto_valor",
                   "percentual_desconto", "observacoes"):
