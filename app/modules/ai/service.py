@@ -2,7 +2,9 @@
 import json
 import logging
 from collections.abc import Iterator
+from dataclasses import dataclass
 
+from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.authz import AcessoUsuario
@@ -174,37 +176,60 @@ def processar_chat(
     }
 
 
-def processar_chat_stream(
+MENSAGEM_ERRO_INESPERADO = "Ocorreu um erro inesperado ao processar a resposta. Tente novamente."
+
+
+def _evento(dados: dict) -> str:
+    """Um evento SSE. O protocolo inteiro são estes cinco tipos:
+
+    init      -> conversa criada/retomada (chega antes de qualquer outro)
+    tool_call -> o agente acionou uma skill
+    chunk     -> pedaço do texto da resposta (campo `delta`)
+    done      -> resposta completa e salva (último evento em caso de sucesso)
+    error     -> falhou (campo `erro`); é o último evento, e não há `done` depois
+    """
+    return f"data: {json.dumps(dados, ensure_ascii=False)}\n\n"
+
+
+@dataclass
+class _ChatPreparado:
+    conversa: object
+    mensagem_usuario: object
+    llm: object
+    messages: list[dict]
+    tools: list
+
+
+def _preparar_chat(
     db: Session,
     acesso: AcessoUsuario,
     usuario_id: int,
     prompt: str,
-    conversa_id: int | None = None,
-    contexto_adicional: str | None = None,
-    historico_manual: list[dict] | None = None,
-    provedor: str | None = None,
-    modelo: str | None = None,
-    max_steps: int = 8,
-) -> Iterator[str]:
+    conversa_id: int | None,
+    contexto_adicional: str | None,
+    historico_manual: list[dict] | None,
+    provedor: str | None,
+    modelo: str | None,
+) -> _ChatPreparado:
+    """Tudo o que pode falhar antes da resposta começar a sair.
+
+    Roda antes de o StreamingResponse enviar o status: uma conversa inexistente
+    ou uma IA sem chave configurada viram 404/503 de verdade. Antes estes erros
+    aconteciam depois do 200 já enviado, e o navegador recebia um corpo vazio
+    como se fosse uma resposta sem texto.
+
+    Só grava depois que o que pode falhar passou, e aí grava de verdade: o id
+    anunciado no evento init tem de existir mesmo se a resposta falhar depois.
+    Antes a pergunta só ia ao banco junto com a resposta; num erro, tudo era
+    desfeito, o front ficava com o id de uma conversa inexistente e a próxima
+    mensagem batia em 404.
     """
-    Gera streaming em tempo real via Server-Sent Events (SSE).
-    Notifica o acionamento de ferramentas e transmite a resposta final token por token.
-    """
+    conversa = None
     if conversa_id is not None:
         conversa = conversations_service.get_conversation_or_404(db, conversa_id, usuario_id)
-        historico_para_ia = conversations_service.get_recent_history(db, conversa.id, limit=10)
+        historico = conversations_service.get_recent_history(db, conversa.id, limit=10)
     else:
-        titulo = conversations_service.generate_conversation_title(prompt)
-        conversa = conversations_service.create_conversation(db, usuario_id, titulo)
-        historico_para_ia = historico_manual or []
-
-    # 1. Salva mensagem do usuário
-    msg_user = conversations_service.save_message(
-        db=db,
-        conversa_id=conversa.id,
-        role="user",
-        content=prompt,
-    )
+        historico = historico_manual or []
 
     llm = get_llm_provider(db=db, provedor=provedor, modelo=modelo)
     messages = _montar_mensagens_iniciais(
@@ -212,38 +237,53 @@ def processar_chat_stream(
         acesso=acesso,
         prompt=prompt,
         contexto_adicional=contexto_adicional,
-        historico=historico_para_ia,
+        historico=historico,
     )
-
     tools = (
         skill_registry.get_gemini_tools_payload(acesso)
         if llm.provider_id == "gemini"
         else skill_registry.get_ollama_tools_payload(acesso)
     )
 
-    # 2. Notifica início com metadados
-    init_event = {
+    if conversa is None:
+        titulo = conversations_service.generate_conversation_title(prompt)
+        conversa = conversations_service.create_conversation(db, usuario_id, titulo)
+
+    mensagem_usuario = conversations_service.save_message(
+        db=db,
+        conversa_id=conversa.id,
+        role="user",
+        content=prompt,
+    )
+    # A pergunta foi feita: fica registrada mesmo que a resposta falhe.
+    db.commit()
+    return _ChatPreparado(conversa, mensagem_usuario, llm, messages, tools)
+
+
+def _transmitir(db: Session, acesso: AcessoUsuario, chat: _ChatPreparado, max_steps: int) -> Iterator[str]:
+    conversa, llm, messages = chat.conversa, chat.llm, chat.messages
+
+    yield _evento({
         "type": "init",
         "conversa_id": conversa.id,
         "titulo": conversa.titulo,
         "provedor": llm.provider_id,
         "modelo": llm.model_name,
-        "mensagem_usuario_id": msg_user.id,
-    }
-    yield f"data: {json.dumps(init_event, ensure_ascii=False)}\n\n"
+        "mensagem_usuario_id": chat.mensagem_usuario.id,
+    })
 
     try:
-        # 3. Resolução de Tools
+        # 1. Resolução das skills (loop ReAct)
         resposta_pre_gerada: str | None = None
         for _ in range(max_steps):
-            turn_result = llm.generate_turn(messages=messages, tools=tools)
+            turn_result = llm.generate_turn(messages=messages, tools=chat.tools)
 
             if not turn_result.has_tool_calls:
-                # O modelo já concluiu o raciocínio e gerou a resposta textual final
+                # O modelo concluiu o raciocínio e já devolveu o texto final
                 resposta_pre_gerada = turn_result.content
                 break
 
-            assistant_msg = {
+            messages.append({
                 "role": "assistant",
                 "content": turn_result.content or "",
                 "tool_calls": [
@@ -256,90 +296,81 @@ def processar_chat_stream(
                     }
                     for tc in turn_result.tool_calls
                 ],
-            }
-            messages.append(assistant_msg)
+            })
 
             for tc in turn_result.tool_calls:
-                tool_event = {
-                    "type": "tool_call",
-                    "tool": tc.name,
-                    "arguments": tc.arguments,
-                }
-                yield f"data: {json.dumps(tool_event, ensure_ascii=False)}\n\n"
-
+                yield _evento({"type": "tool_call", "tool": tc.name, "arguments": tc.arguments})
                 tool_output = skill_registry.execute(name=tc.name, db=db, arguments=tc.arguments, acesso=acesso)
-                messages.append({
-                    "role": "tool",
-                    "name": tc.name,
-                    "content": tool_output,
-                })
+                messages.append({"role": "tool", "name": tc.name, "content": tool_output})
 
-        # 4. Transmite a resposta final em streaming
-        chunks_acumulados = []
+        # 2. Texto da resposta
+        pedacos: list[str] = []
         if resposta_pre_gerada:
-            chunks_acumulados.append(resposta_pre_gerada)
-            chunk_event = {
-                "type": "chunk",
-                "delta": resposta_pre_gerada,
-            }
-            yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+            pedacos.append(resposta_pre_gerada)
+            yield _evento({"type": "chunk", "delta": resposta_pre_gerada})
         else:
-            for chunk in llm.stream(messages):
-                chunks_acumulados.append(chunk)
-                chunk_event = {
-                    "type": "chunk",
-                    "delta": chunk,
-                }
-                yield f"data: {json.dumps(chunk_event, ensure_ascii=False)}\n\n"
+            # Erro do provedor sobe como exceção — nunca vem disfarçado de texto.
+            for pedaco in llm.stream(messages):
+                pedacos.append(pedaco)
+                yield _evento({"type": "chunk", "delta": pedaco})
 
-        resposta_completa = "".join(chunks_acumulados).strip()
-        if not resposta_completa or resposta_completa.startswith("[Não foi possível"):
-            # Fallback seguro caso o stream tenha retornado vazio ou mensagem de erro
-            fallback_text = llm.generate(messages)
-            if fallback_text:
-                resposta_completa = fallback_text
-                yield f"data: {json.dumps({'type': 'chunk', 'delta': fallback_text}, ensure_ascii=False)}\n\n"
-            else:
-                resposta_completa = "Não foi possível gerar uma resposta textual."
+        resposta = "".join(pedacos).strip()
+        if not resposta:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="O modelo não devolveu nenhuma resposta. Tente reformular a pergunta.",
+            )
 
-        # 5. Persiste a mensagem completa no banco
-        msg_assistant = conversations_service.save_message(
+        # 3. Persiste e encerra
+        msg_assistente = conversations_service.save_message(
             db=db,
             conversa_id=conversa.id,
             role="assistant",
-            content=resposta_completa,
+            content=resposta,
             model=f"{llm.provider_id}:{llm.model_name}",
         )
         conversations_service.touch_conversation(db, conversa.id)
 
-        # 6. Evento finalizador
-        done_event = {
+        yield _evento({
             "type": "done",
             "conversa_id": conversa.id,
-            "mensagem_assistente_id": msg_assistant.id,
-        }
-        yield f"data: {json.dumps(done_event, ensure_ascii=False)}\n\n"
+            "mensagem_assistente_id": msg_assistente.id,
+        })
 
     except Exception as exc:
-        logger.error(f"Erro no processamento de streaming da IA ({llm.provider_id}:{llm.model_name}): {exc}", exc_info=True)
+        logger.error(
+            "Erro no streaming da IA (%s:%s): %s", llm.provider_id, llm.model_name, exc, exc_info=True,
+        )
         # HTTPException dos provedores já traz mensagem pensada para o usuário
-        # (ex.: modelo não instalado no Ollama). Qualquer outra exceção pode
-        # conter detalhes internos (SQL, caminhos) e não é repassada.
-        if hasattr(exc, "detail"):
-            err_msg = str(exc.detail)
-        else:
-            err_msg = "Ocorreu um erro inesperado ao processar a resposta. Tente novamente."
+        # (ex.: modelo não instalado no Ollama). Outra exceção pode conter
+        # detalhes internos (SQL, caminhos) e não é repassada.
+        mensagem = str(exc.detail) if isinstance(exc, HTTPException) else MENSAGEM_ERRO_INESPERADO
 
-        # Notifica o cliente via SSE com evento de erro e encerra o stream sem travar o front
-        err_event = {
-            "type": "error",
-            "erro": err_msg,
-        }
-        # Montado fora da f-string: barra invertida dentro de expressão de
-        # f-string só é aceita a partir do Python 3.12.
-        aviso = f"\n\n⚠️ **Erro ao comunicar com a IA ({llm.provider_id}:{llm.model_name}):**\n{err_msg}"
-        chunk_erro = {"type": "chunk", "delta": aviso}
-        done_erro = {"type": "done", "conversa_id": conversa.id, "mensagem_assistente_id": None}
-        yield f"data: {json.dumps(err_event, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps(chunk_erro, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps(done_erro, ensure_ascii=False)}\n\n"
+        # Só o evento de erro. Antes o backend mandava também o erro como texto
+        # da resposta e um `done` falso, porque o front engolia o evento de erro;
+        # o resultado era o aviso aparecendo como se fosse resposta da IA.
+        yield _evento({"type": "error", "erro": mensagem, "conversa_id": conversa.id})
+
+
+def processar_chat_stream(
+    db: Session,
+    acesso: AcessoUsuario,
+    usuario_id: int,
+    prompt: str,
+    conversa_id: int | None = None,
+    contexto_adicional: str | None = None,
+    historico_manual: list[dict] | None = None,
+    provedor: str | None = None,
+    modelo: str | None = None,
+    max_steps: int = 8,
+) -> Iterator[str]:
+    """Prepara a conversa agora e devolve o gerador de eventos SSE.
+
+    Não é um gerador de propósito: a preparação roda na chamada, então quem
+    chama (o router) recebe os erros dela antes de a resposta começar.
+    """
+    chat = _preparar_chat(
+        db, acesso, usuario_id, prompt, conversa_id,
+        contexto_adicional, historico_manual, provedor, modelo,
+    )
+    return _transmitir(db, acesso, chat, max_steps)

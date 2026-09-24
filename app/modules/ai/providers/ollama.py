@@ -1,4 +1,5 @@
 """Provedor para inferência de IA local via Ollama com suporte a Tool Calling."""
+import contextlib
 import json
 import logging
 from collections.abc import Iterator
@@ -67,6 +68,28 @@ class OllamaProvider(BaseLLMProvider):
             formatted.append(item)
         return formatted
 
+    def _erro_http(self, response: httpx.Response) -> HTTPException:
+        """Traduz uma resposta de erro do Ollama numa mensagem que o usuário entende."""
+        if response.status_code == 404:
+            return HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Modelo '{self._model_name}' não encontrado no Ollama local. Execute 'ollama pull {self._model_name}' no terminal ou selecione outro modelo instalado nas configurações.",
+            )
+        err_msg = response.text
+        # Corpo fora do JSON de erro esperado: fica o texto cru.
+        with contextlib.suppress(ValueError, AttributeError):
+            err_msg = response.json().get("error", response.text)
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Erro no Ollama ({self._model_name}): {err_msg}",
+        )
+
+    def _erro_conexao(self) -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Não foi possível conectar ao Ollama em {self._base_url}. Verifique se o serviço do Ollama está rodando no computador.",
+        )
+
     def generate_turn(
         self,
         messages: list[dict],
@@ -91,21 +114,7 @@ class OllamaProvider(BaseLLMProvider):
             with httpx.Client(timeout=300.0) as client:
                 response = client.post(url, json=payload)
                 if response.status_code != 200:
-                    err_msg = response.text
-                    try:
-                        err_json = response.json()
-                        err_msg = err_json.get("error", response.text)
-                    except (ValueError, AttributeError):
-                        pass  # corpo não é o JSON de erro esperado: fica o texto cru
-                    if response.status_code == 404:
-                        raise HTTPException(
-                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            detail=f"Modelo '{self._model_name}' não encontrado no Ollama local. Execute 'ollama pull {self._model_name}' no terminal ou selecione outro modelo instalado nas configurações.",
-                        )
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=f"Erro no Ollama ({self._model_name}): {err_msg}",
-                    )
+                    raise self._erro_http(response)
 
                 data = response.json()
                 msg = data.get("message", {})
@@ -131,10 +140,7 @@ class OllamaProvider(BaseLLMProvider):
                     raw_response=data,
                 )
         except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Não foi possível conectar ao Ollama em {self._base_url}. Verifique se o serviço do Ollama está rodando no computador.",
-            ) from exc
+            raise self._erro_conexao() from exc
 
     def generate(self, messages: list[dict]) -> str:
         res = self.generate_turn(messages=messages, tools=None)
@@ -158,23 +164,23 @@ class OllamaProvider(BaseLLMProvider):
                 httpx.Client(timeout=300.0) as client,
                 client.stream("POST", url, json=payload) as response,
             ):
-                    if response.status_code != 200:
-                        yield f"\n[Erro no Ollama: {response.status_code}]"
-                        return
+                if response.status_code != 200:
+                    response.read()
+                    raise self._erro_http(response)
 
-                    for line in response.iter_lines():
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            chunk_data = json.loads(line)
-                            chunk_text = chunk_data.get("message", {}).get("content", "")
-                            if chunk_text:
-                                yield chunk_text
-                            if chunk_data.get("done", False):
-                                break
-                        except json.JSONDecodeError:
-                            continue  # chunk partido no meio: o próximo vem inteiro
-        except Exception as exc:
-            logger.warning("Erro no streaming do Ollama: %s", exc, exc_info=True)
-            yield f"\n[Erro de conexão com Ollama: {str(exc)}]"
+                for line in response.iter_lines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        chunk_data = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue  # chunk partido no meio: o próximo vem inteiro
+                    chunk_text = chunk_data.get("message", {}).get("content", "")
+                    if chunk_text:
+                        yield chunk_text
+                    if chunk_data.get("done", False):
+                        break
+        except httpx.HTTPError as exc:
+            # Mesmo aviso do generate_turn: o front reconhece "Ollama" + "conectar".
+            raise self._erro_conexao() from exc

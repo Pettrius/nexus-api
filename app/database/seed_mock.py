@@ -1020,26 +1020,26 @@ def run_seed() -> None:
     print(f"  Período:     02/01/2026 a 23/09/2026 (Projeções até 31/12/2026)")
     print(f"  Auditoria:   100% dos dados gerados pertencem estritamente a 2026")
     print("")
-    print("  ── Comercial & Vendas ──────────────────────────────────────────")
+    print("  -- Comercial & Vendas ------------------------------------------")
     print(f"  Total Vendas:       {resumo['vendas']} pedidos ({resumo['vendas_concluidas']} concluídas)")
     print(f"  Faturamento Bruto:  R$ {resumo['faturado']:,.2f}")
     if resumo['vendas_concluidas'] > 0:
         ticket_medio = resumo['faturado'] / Decimal(str(resumo['vendas_concluidas']))
         print(f"  Ticket Médio:       R$ {ticket_medio:,.2f}")
     print("")
-    print("  ── Finanças & Fluxo de Caixa ───────────────────────────────────")
+    print("  -- Finanças & Fluxo de Caixa -----------------------------------")
     print(f"  Recebimentos Pagos:     R$ {resumo['recebido']:,.2f}")
     print(f"  Recebíveis Futuros:     R$ {resumo['a_receber']:,.2f} (a vencer em 2026)")
     print(f"  Títulos Vencidos:       {resumo['vencidos']} pendentes de cobrança recente")
     print(f"  Despesas Fixas/Compras: R$ {resumo['despesas_pagas']:,.2f} pagas | R$ {resumo['despesas_pendentes']:,.2f} a pagar")
     print("")
-    print("  ── Estoque & Catálogo ──────────────────────────────────────────")
+    print("  -- Estoque & Catálogo ------------------------------------------")
     print(f"  Produtos Cadastrados:   {resumo['produtos']} itens")
     print(f"  Estoque Crítico:        {resumo['produtos_criticos']} itens no mínimo ou abaixo")
     print(f"  Ruptura Total:          {resumo['produtos_ruptura']} itens com saldo zero")
     print(f"  Movimentações:          {resumo['movimentacoes']} registros de kardex")
     print("")
-    print("  ── Pessoas & Equipe ────────────────────────────────────────────")
+    print("  -- Pessoas & Equipe --------------------------------------------")
     print(f"  Pessoas Cadastradas:    {resumo['pessoas']} (clientes, fornecedores, time)")
     print("")
     print("Credenciais de Demonstração:")
@@ -1054,4 +1054,10 @@ def run_seed() -> None:
 
 
 if __name__ == "__main__":
+    import sys
+    if sys.platform == "win32":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     run_seed()

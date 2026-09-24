@@ -208,7 +208,7 @@ class GeminiProvider(BaseLLMProvider):
                 "parts": [{"text": system_instruction}]
             }
 
-        yielded_any = False
+        emitiu = False
         for model in models_to_try:
             url = f"{API_BASE}/{model}:streamGenerateContent?alt=sse"
             try:
@@ -216,36 +216,47 @@ class GeminiProvider(BaseLLMProvider):
                     httpx.Client(timeout=90.0) as client,
                     client.stream("POST", url, json=payload, headers=self._headers) as response,
                 ):
-                    if response.status_code == 200:
-                        for line in response.iter_lines():
-                            line = line.strip()
-                            if not line or not line.startswith("data:"):
-                                continue
-                            json_str = line[5:].strip()
-                            if not json_str:
-                                continue
-                            try:
-                                chunk_data = json.loads(json_str)
-                                candidates = chunk_data.get("candidates", [])
-                                if candidates:
-                                    parts = candidates[0].get("content", {}).get("parts", [])
-                                    for part in parts:
-                                        text = part.get("text", "")
-                                        if text:
-                                            yielded_any = True
-                                            yield text
-                            except json.JSONDecodeError:
-                                continue  # chunk partido no meio: o próximo vem inteiro
-                        if yielded_any:
-                            return  # Sucesso no streaming
-            except Exception as exc:
-                logger.warning(f"Erro em streaming com {model}: {exc}. Tentando próximo modelo...")
+                    if response.status_code != 200:
+                        response.read()
+                        logger.warning(
+                            "Streaming do Gemini falhou com %s (%s): %s. Tentando o próximo modelo...",
+                            model, response.status_code, response.text[:300],
+                        )
+                        continue
 
-        # Se o streaming não gerou texto (ex: modelo gerou functionCall no stream ou alt=sse falhou),
-        # tenta obter a resposta via generate_turn sem tools como fallback garantido:
-        fallback_text = self.generate(messages)
-        if fallback_text:
-            yield fallback_text
-            return
+                    for line in response.iter_lines():
+                        line = line.strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        json_str = line[5:].strip()
+                        if not json_str:
+                            continue
+                        try:
+                            chunk_data = json.loads(json_str)
+                        except json.JSONDecodeError:
+                            continue  # chunk partido no meio: o próximo vem inteiro
+                        candidates = chunk_data.get("candidates", [])
+                        if candidates:
+                            for part in candidates[0].get("content", {}).get("parts", []):
+                                text = part.get("text", "")
+                                if text:
+                                    emitiu = True
+                                    yield text
+                    if emitiu:
+                        return
+            except httpx.HTTPError as exc:
+                if emitiu:
+                    # Parte da resposta já foi para a tela: recomeçar em outro
+                    # modelo repetiria o texto. A falha é da resposta inteira.
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="A conexão com o Google Gemini caiu no meio da resposta. Tente novamente.",
+                    ) from exc
+                logger.warning("Erro de conexão no streaming com %s: %s. Tentando o próximo modelo...", model, exc)
 
-        yield "\n[Não foi possível completar o streaming no Google Gemini.]"
+        # Nenhum modelo transmitiu texto (ex.: o stream veio só com chamada de
+        # ferramenta): pede a resposta sem streaming. Se isso também falhar,
+        # generate_turn levanta HTTPException com o motivo real.
+        texto = self.generate(messages)
+        if texto:
+            yield texto
