@@ -45,6 +45,9 @@ class Venda(TenantBase):
     vendedor: Mapped[Pessoa | None] = relationship(
         foreign_keys=[vendedor_id], lazy="selectin", viewonly=True,
     )
+    itens: Mapped[list["ItemVenda"]] = relationship(
+        "ItemVenda", lazy="selectin", viewonly=True,
+    )
 
     @property
     def cliente_nome(self) -> str | None:

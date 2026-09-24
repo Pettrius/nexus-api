@@ -88,3 +88,4 @@ class VendaRead(BaseModel):
     # descobrir quem comprou.
     cliente_nome: str | None = None
     vendedor_nome: str | None = None
+    itens: list[ItemVendaRead] = []
